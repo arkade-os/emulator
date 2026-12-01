@@ -5,6 +5,7 @@ import (
 	"math"
 	"sync"
 
+	"github.com/arkade-os/arkd/pkg/ark-lib/asset"
 	"github.com/btcsuite/btcd/txscript/v2"
 )
 
@@ -62,19 +63,29 @@ func DefaultComputeLimits() ComputeLimits {
 const requestInputBudget = 4
 
 const (
-	// maxInputWork caps the work one input's evaluation may spend in opcodes
-	// whose cost grows with the transaction rather than with their 520-byte
-	// stack operands: asset packet walks, emulator packet lookups and the
-	// hashing of scripts, witnesses, scriptPubKeys and metadata. A unit is
-	// about one byte hashed, so the cap is ~8 MB of hashing per input and a
-	// request may spend requestInputBudget times as much across its inputs.
-	//
+	// maxInputWork caps the work one input may spend in the opcodes whose cost
+	// grows with the transaction rather than with their 520-byte operands:
+	// walking the asset and emulator packets, and hashing scripts, witnesses
+	// and metadata. A unit of work is about one byte hashed.
 	maxInputWork = 8 << 20
 
+	// maxRequestWork caps the work of a request across all its inputs.
+	maxRequestWork = maxInputWork * requestInputBudget
+
 	// entryWork is the work charged per packet entry walked: an asset group,
-	// asset input or output, or emulator packet entry.
+	// an asset input or output, or an emulator packet entry.
 	entryWork = 32
 )
+
+// assetPacketWork is the work charged for one walk over every group, input and
+// output of packet.
+func assetPacketWork(packet asset.Packet) int {
+	n := len(packet)
+	for _, group := range packet {
+		n += len(group.Inputs) + len(group.Outputs)
+	}
+	return n * entryWork
+}
 
 // AggregateComputeLimits returns the per-request caps matching the per-input
 // caps in c, that is c scaled by requestInputBudget. Callers running with
@@ -167,9 +178,9 @@ func (b *ComputeBudget) charge(op byte) error {
 	return nil
 }
 
-// chargeWork counts n units of data-proportional work against the request-wide
-// budget and returns an error once the request exceeds requestInputBudget
-// inputs' worth of maxInputWork. A nil budget is never charged.
+// chargeWork counts n units of work against the request-wide budget and returns
+// an error once the request exceeds maxRequestWork. A nil budget is never
+// charged.
 func (b *ComputeBudget) chargeWork(n int) error {
 	if b == nil {
 		return nil
@@ -178,11 +189,10 @@ func (b *ComputeBudget) chargeWork(n int) error {
 	b.mtx.Lock()
 	defer b.mtx.Unlock()
 
-	const limit = maxInputWork * requestInputBudget
 	b.work += n
-	if b.work > limit {
+	if b.work > maxRequestWork {
 		return scriptError(txscript.ErrScriptTooBig,
-			fmt.Sprintf("request exceeded work limit of %d", limit))
+			fmt.Sprintf("request exceeded work limit of %d", maxRequestWork))
 	}
 	return nil
 }

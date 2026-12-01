@@ -324,5 +324,6 @@ func TestExecuteRejectsOversizedWitnessItem(t *testing.T) {
 	tx := &wire.MsgTx{TxIn: []*wire.TxIn{{}}}
 	fetcher := txscript.NewMultiPrevOutFetcher(map[wire.OutPoint]*wire.TxOut{{}: {}})
 	err := s.Execute(tx, newTestArkPrevOutFetcher(fetcher, nil, nil), 0)
+	requireScriptErrorCode(t, err, txscript.ErrElementTooBig)
 	require.ErrorContains(t, err, "witness item 0 size")
 }

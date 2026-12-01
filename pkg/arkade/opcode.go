@@ -2220,7 +2220,7 @@ func opcodeInspectNumOutputs(op *opcode, data []byte, vm *Engine) error {
 // opcodeTxWeight pushes the transaction weight onto the stack.
 // Stack transformation: [...] -> [... weight]
 func opcodeTxWeight(op *opcode, data []byte, vm *Engine) error {
-	return vm.dstack.PushBigNum(BigNumFromUint64(uint64(vm.txCache().txStrippedSize(&vm.tx) * 4)))
+	return vm.dstack.PushBigNum(BigNumFromUint64(uint64(vm.txCache().strippedSize() * 4)))
 }
 
 // opcodeCat concatenates two byte arrays.
@@ -3042,7 +3042,7 @@ func opcodeInspectPacket(op *opcode, data []byte, vm *Engine) error {
 		return scriptError(txscript.ErrInvalidStackOperation, "packet type out of range")
 	}
 
-	content, err := vm.txCache().txPacket(&vm.tx, uint8(packetType))
+	content, err := vm.txCache().txPacket(uint8(packetType))
 	if err != nil {
 		return scriptError(txscript.ErrInvalidStackOperation, err.Error())
 	}

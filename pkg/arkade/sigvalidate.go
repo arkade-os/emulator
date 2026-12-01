@@ -200,7 +200,7 @@ func buildArkadeSigMsg(vm *Engine, hashType txscript.SigHashType) ([]byte, error
 	// SINGLE-specific per-output digest goes in further below.
 	sigHashMode := hashType & sigHashMask
 	if sigHashMode != txscript.SigHashSingle && sigHashMode != txscript.SigHashNone {
-		m, err := vm.maskedTx()
+		m, err := vm.txCache().maskedTx()
 		if err != nil {
 			return nil, fmt.Errorf("arkade sha_outputs: %w", err)
 		}
@@ -258,7 +258,7 @@ func buildArkadeSigMsg(vm *Engine, hashType txscript.SigHashType) ([]byte, error
 		if idx >= len(tx.TxOut) {
 			return nil, fmt.Errorf("SIGHASH_SINGLE: no output at input index %d", idx)
 		}
-		m, err := vm.maskedTx()
+		m, err := vm.txCache().maskedTx()
 		if err != nil {
 			return nil, fmt.Errorf("arkade single-output rewrite: %w", err)
 		}
@@ -444,15 +444,6 @@ type maskedTx struct {
 	out         *wire.TxOut
 	idx         int
 	outputsHash []byte
-}
-
-func (vm *Engine) maskedTx() (*maskedTx, error) {
-	c := vm.txCache()
-	if !c.maskedDone {
-		c.maskedDone = true
-		c.masked, c.maskedErr = newMaskedTx(&vm.tx)
-	}
-	return c.masked, c.maskedErr
 }
 
 func newMaskedTx(tx *wire.MsgTx) (*maskedTx, error) {
