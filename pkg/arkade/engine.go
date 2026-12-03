@@ -53,6 +53,9 @@ type taprootExecutionCtx struct {
 	// opCounts tracks how many times each limited opcode has executed for this
 	// input. It is allocated lazily on the first charge.
 	opCounts map[byte]int
+
+	// work is the work charged to this input so far, see maxInputWork.
+	work int
 }
 
 // newTaprootExecutionCtx returns a fresh instance of the taproot execution
@@ -105,6 +108,7 @@ type Engine struct {
 	hashCache      *txscript.TxSigHashes
 	prevOutFetcher ArkPrevOutFetcher
 	assetPacket    asset.Packet
+	assetWork      int
 	emulatorPacket EmulatorPacket
 	expiry         *int64
 	currentTime    BigNum
@@ -154,9 +158,13 @@ type Engine struct {
 	limits ComputeLimits
 	budget *ComputeBudget
 
-	// memoized: the tx is immutable and may weigh ~1 MB
-	txHash *chainhash.Hash
-	masked *maskedTx
+	// cache memoizes what is derived from tx alone. WithTxCache shares it with
+	// the engines of the other inputs of the same request.
+	//
+	// singleOutputHash memoizes the SIGHASH_SINGLE digest of the output at
+	// txIdx. It depends on the input, so it cannot live in the cache.
+	cache            *TxCache
+	singleOutputHash []byte
 
 	// stepCallback is an optional function that will be called every time
 	// a step has been performed during script execution.
@@ -189,6 +197,7 @@ type StepInfo struct {
 // SetAssetPacket sets the asset packet on the engine for script introspection.
 func (vm *Engine) SetAssetPacket(packet asset.Packet) {
 	vm.assetPacket = packet
+	vm.assetWork = assetPacketWork(packet)
 }
 
 // SetEmulatorPacket sets the emulator packet on the engine for
@@ -347,6 +356,22 @@ func (vm *Engine) chargeOpcode(op byte) error {
 	return vm.budget.charge(op)
 }
 
+// chargeWork counts n units of work against the input and, when the engine was
+// given a shared ComputeBudget, against the request. It returns an error once
+// either exceeds its limit. Executions outside a tapscript context are never
+// charged.
+func (vm *Engine) chargeWork(n int) error {
+	if vm.taprootCtx == nil {
+		return nil
+	}
+	vm.taprootCtx.work += n
+	if vm.taprootCtx.work > maxInputWork {
+		return scriptError(txscript.ErrScriptTooBig,
+			fmt.Sprintf("input exceeded work limit of %d", maxInputWork))
+	}
+	return vm.budget.chargeWork(n)
+}
+
 // checkValidPC returns an error if the current script position is not valid for
 // execution.
 func (vm *Engine) checkValidPC() error {
@@ -501,7 +526,7 @@ func (vm *Engine) Step() (done bool, err error) {
 
 	// The element count alone does not bound memory, so the combination of the
 	// data and alt stacks must also stay within the aggregate byte budget.
-	combinedStackBytes := stackByteSize(&vm.dstack) + stackByteSize(&vm.astack)
+	combinedStackBytes := vm.dstack.bytes + vm.astack.bytes
 	if combinedStackBytes > maxCombinedStackByteSize {
 		str := fmt.Sprintf("combined stack size %d bytes > max allowed %d bytes",
 			combinedStackBytes, maxCombinedStackByteSize)
@@ -542,16 +567,6 @@ func (vm *Engine) Step() (done bool, err error) {
 	}
 
 	return false, nil
-}
-
-// stackByteSize returns the total number of bytes held by the elements of the
-// provided stack.
-func stackByteSize(stack *stack) int {
-	var total int
-	for _, item := range stack.stk {
-		total += len(item)
-	}
-	return total
 }
 
 // copyStack makes a deep copy of the provided slice.
@@ -687,6 +702,8 @@ func (vm *Engine) GetStack() [][]byte {
 
 // SetStack sets the contents of the primary stack to the contents of the
 // provided array where the last item in the array will be the top of the stack.
+// Items are not size-checked: callers must keep them within
+// txscript.MaxScriptElementSize, as ArkadeScript.Execute does.
 func (vm *Engine) SetStack(data [][]byte) {
 	setStack(&vm.dstack, data)
 }
@@ -699,6 +716,8 @@ func (vm *Engine) GetAltStack() [][]byte {
 
 // SetAltStack sets the contents of the alternate stack to the contents of the
 // provided array where the last item in the array will be the top of the stack.
+// Items are not size-checked: callers must keep them within
+// txscript.MaxScriptElementSize.
 func (vm *Engine) SetAltStack(data [][]byte) {
 	setStack(&vm.astack, data)
 }
@@ -735,6 +754,7 @@ func NewEngine(scriptPubKey []byte, tx *wire.MsgTx, txIdx int,
 		inputAmount:    inputAmount,
 		prevOutFetcher: prevOutFetcher,
 		limits:         DefaultComputeLimits(),
+		cache:          &TxCache{tx: tx},
 		currentTime:    BigNumFromInt64(time.Now().Unix()),
 	}
 
@@ -808,9 +828,14 @@ func checkScriptParses(scriptVersion uint16, script []byte) error {
 }
 
 func (vm *Engine) txID() chainhash.Hash {
-	if vm.txHash == nil {
-		h := vm.tx.TxHash()
-		vm.txHash = &h
+	return vm.txCache().txID()
+}
+
+// txCache returns the engine's cache, allocating a private one for engines not
+// built by NewEngine.
+func (vm *Engine) txCache() *TxCache {
+	if vm.cache == nil {
+		vm.cache = &TxCache{tx: &vm.tx}
 	}
-	return *vm.txHash
+	return vm.cache
 }

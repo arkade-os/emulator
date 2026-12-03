@@ -5,6 +5,7 @@ import (
 	"math"
 	"sync"
 
+	"github.com/arkade-os/arkd/pkg/ark-lib/asset"
 	"github.com/btcsuite/btcd/txscript/v2"
 )
 
@@ -61,6 +62,31 @@ func DefaultComputeLimits() ComputeLimits {
 // fraction of the per-input caps.
 const requestInputBudget = 4
 
+const (
+	// maxInputWork caps the work one input may spend in the opcodes whose cost
+	// grows with the transaction rather than with their 520-byte operands:
+	// walking the asset and emulator packets, and hashing scripts, witnesses
+	// and metadata. A unit of work is about one byte hashed.
+	maxInputWork = 8 << 20
+
+	// maxRequestWork caps the work of a request across all its inputs.
+	maxRequestWork = maxInputWork * requestInputBudget
+
+	// entryWork is the work charged per packet entry walked: an asset group,
+	// an asset input or output, or an emulator packet entry.
+	entryWork = 32
+)
+
+// assetPacketWork is the work charged for one walk over every group, input and
+// output of packet.
+func assetPacketWork(packet asset.Packet) int {
+	n := len(packet)
+	for _, group := range packet {
+		n += len(group.Inputs) + len(group.Outputs)
+	}
+	return n * entryWork
+}
+
 // AggregateComputeLimits returns the per-request caps matching the per-input
 // caps in c, that is c scaled by requestInputBudget. Callers running with
 // configured per-input limits should derive their request budget from the same
@@ -98,6 +124,7 @@ type ComputeBudget struct {
 	mtx      sync.Mutex
 	limits   ComputeLimits
 	opCounts map[byte]int
+	work     int
 }
 
 // NewComputeBudget returns a request-wide budget carrying the canonical
@@ -147,6 +174,25 @@ func (b *ComputeBudget) charge(op byte) error {
 		return scriptError(txscript.ErrScriptTooBig,
 			fmt.Sprintf("opcode %s exceeded request execution limit of %d",
 				opcodeArray[op].name, limit))
+	}
+	return nil
+}
+
+// chargeWork counts n units of work against the request-wide budget and returns
+// an error once the request exceeds maxRequestWork. A nil budget is never
+// charged.
+func (b *ComputeBudget) chargeWork(n int) error {
+	if b == nil {
+		return nil
+	}
+
+	b.mtx.Lock()
+	defer b.mtx.Unlock()
+
+	b.work += n
+	if b.work > maxRequestWork {
+		return scriptError(txscript.ErrScriptTooBig,
+			fmt.Sprintf("request exceeded work limit of %d", maxRequestWork))
 	}
 	return nil
 }
