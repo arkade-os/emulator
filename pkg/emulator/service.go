@@ -269,8 +269,6 @@ func (s *service) EmulateBatchFinalization(
 	return requests, nil
 }
 
-// executeOptions returns the options shared by every input of one request: the
-// budget and the tx cache keep its cost from growing with its number of inputs.
 func (s *service) executeOptions() []arkade.ExecuteOption {
 	budget := arkade.NewComputeBudgetWithLimits(arkade.AggregateComputeLimits(s.computeLimits))
 	return []arkade.ExecuteOption{

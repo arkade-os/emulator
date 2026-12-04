@@ -54,7 +54,6 @@ type taprootExecutionCtx struct {
 	// input. It is allocated lazily on the first charge.
 	opCounts map[byte]int
 
-	// work is the work charged to this input so far, see maxInputWork.
 	work int
 }
 
@@ -158,11 +157,6 @@ type Engine struct {
 	limits ComputeLimits
 	budget *ComputeBudget
 
-	// cache memoizes what is derived from tx alone. WithTxCache shares it with
-	// the engines of the other inputs of the same request.
-	//
-	// singleOutputHash memoizes the SIGHASH_SINGLE digest of the output at
-	// txIdx. It depends on the input, so it cannot live in the cache.
 	cache            *TxCache
 	singleOutputHash []byte
 
@@ -356,10 +350,6 @@ func (vm *Engine) chargeOpcode(op byte) error {
 	return vm.budget.charge(op)
 }
 
-// chargeWork counts n units of work against the input and, when the engine was
-// given a shared ComputeBudget, against the request. It returns an error once
-// either exceeds its limit. Executions outside a tapscript context are never
-// charged.
 func (vm *Engine) chargeWork(n int) error {
 	if vm.taprootCtx == nil {
 		return nil
@@ -703,7 +693,7 @@ func (vm *Engine) GetStack() [][]byte {
 // SetStack sets the contents of the primary stack to the contents of the
 // provided array where the last item in the array will be the top of the stack.
 // Items are not size-checked: callers must keep them within
-// txscript.MaxScriptElementSize, as ArkadeScript.Execute does.
+// txscript.MaxScriptElementSize.
 func (vm *Engine) SetStack(data [][]byte) {
 	setStack(&vm.dstack, data)
 }
@@ -831,8 +821,6 @@ func (vm *Engine) txID() chainhash.Hash {
 	return vm.txCache().txID()
 }
 
-// txCache returns the engine's cache, allocating a private one for engines not
-// built by NewEngine.
 func (vm *Engine) txCache() *TxCache {
 	if vm.cache == nil {
 		vm.cache = &TxCache{tx: &vm.tx}

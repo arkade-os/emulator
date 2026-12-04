@@ -235,7 +235,6 @@ func (s *ArkadeScript) Execute(spendingTx *wire.MsgTx, prevOutFetcher ArkPrevOut
 	if err != nil {
 		return err
 	}
-	// sigHashes found every prevout, unless another fetcher filled the cache
 	prevOut := prevOutFetcher.FetchPrevOutput(spendingTx.TxIn[inputIndex].PreviousOutPoint)
 	if prevOut == nil {
 		return fmt.Errorf("no prevout found for input %d", inputIndex)
@@ -247,8 +246,7 @@ func (s *ArkadeScript) Execute(spendingTx *wire.MsgTx, prevOutFetcher ArkPrevOut
 		return err
 	}
 
-	// as in BIP342, witness items obey the push size limit: the opcodes are
-	// priced on operands of at most that size
+	// as in BIP342, witness items obey the push size limit
 	for i, item := range s.witness {
 		if len(item) > txscript.MaxScriptElementSize {
 			return scriptError(txscript.ErrElementTooBig,

@@ -36,8 +36,7 @@ func fromBool(v bool) []byte {
 type stack struct {
 	stk               [][]byte
 	verifyMinimalData bool
-	// bytes is the total length of the elements of stk.
-	bytes int
+	bytes             int
 }
 
 // Depth returns the number of items on the stack.

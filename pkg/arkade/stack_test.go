@@ -1033,8 +1033,6 @@ func TestStackPeekBigNum(t *testing.T) {
 	}
 }
 
-// TestStackBytesTracksContents checks that the running byte total matches the
-// summed element lengths after every kind of stack mutation.
 func TestStackBytesTracksContents(t *testing.T) {
 	var s stack
 	steps := []func() error{
