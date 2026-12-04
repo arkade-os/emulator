@@ -339,9 +339,9 @@ func maskExtensionOutput(tx *wire.MsgTx) (*wire.TxOut, int, error) {
 	return nil, -1, nil
 }
 
-// arkadeOutputsHash mirrors BIP342's sha_outputs but substitutes masked, the
-// witness-masked form of the emulator-packet OP_RETURN at maskedIdx (if any),
-// before hashing. Every other output is hashed exactly as it appears in the tx.
+// arkadeOutputsHash mirrors BIP342's sha_outputs but substitutes the single
+// emulator-packet OP_RETURN (if any) with its witness-masked form before
+// hashing. Every other output is hashed exactly as it appears in the tx.
 func arkadeOutputsHash(tx *wire.MsgTx, masked *wire.TxOut, maskedIdx int) ([]byte, error) {
 	h := sha256.New()
 	for i, out := range tx.TxOut {

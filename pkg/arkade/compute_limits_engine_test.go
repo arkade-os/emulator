@@ -284,18 +284,15 @@ func limitOnlyOp1(t *testing.T, limit int) *Engine {
 	return vm
 }
 
-// TestChargeWorkScalesWithAssetPacket checks that a packet-walking opcode is
-// metered by the size of the packet it walks: spam over a small packet passes,
-// the same spam over a large packet exhausts the input's work, and a shared
-// budget caps the request even when each input stays within its own limit.
 func TestChargeWorkScalesWithAssetPacket(t *testing.T) {
-	spam := func(outputs int, budget *ComputeBudget) error {
+	const calls = 1000
+	spam := func(t *testing.T, outputs int, budget *ComputeBudget) error {
 		vm, err := newOpcodeEngine(buildOpcodeWorld(), 0)
 		require.NoError(t, err)
 		vm.taprootCtx = &taprootExecutionCtx{}
 		vm.budget = budget
 		vm.SetAssetPacket(asset.Packet{{Outputs: make([]asset.AssetOutput, outputs)}})
-		for range 1000 {
+		for range calls {
 			vm.dstack.PushInt(0)
 			if err := invokeOpcodeWithData(OP_INSPECTOUTASSETCOUNT, nil, vm); err != nil {
 				return err
@@ -305,18 +302,26 @@ func TestChargeWorkScalesWithAssetPacket(t *testing.T) {
 		return nil
 	}
 
-	require.NoError(t, spam(10, nil))
-	requireScriptErrorCode(t, spam(1000, nil), txscript.ErrScriptTooBig)
+	t.Run("small packet passes", func(t *testing.T) {
+		require.NoError(t, spam(t, 10, nil))
+	})
 
-	// 250 outputs costs ~8.0M per input, just under maxInputWork, so only the
-	// shared request budget can stop the inputs that follow
-	budget := NewComputeBudget()
-	var err error
-	for i := 0; i <= requestInputBudget && err == nil; i++ {
-		err = spam(250, budget)
-	}
-	requireScriptErrorCode(t, err, txscript.ErrScriptTooBig)
-	require.ErrorContains(t, err, "request exceeded")
+	t.Run("large packet exhausts the input", func(t *testing.T) {
+		err := spam(t, 1000, nil)
+		requireScriptErrorCode(t, err, txscript.ErrScriptTooBig)
+		require.ErrorContains(t, err, "input exceeded")
+	})
+
+	t.Run("request budget stops inputs within their own limit", func(t *testing.T) {
+		outputsWithinInputLimit := maxInputWork/(calls*entryWork) - 1
+		budget := NewComputeBudget()
+		for range requestInputBudget {
+			require.NoError(t, spam(t, outputsWithinInputLimit, budget))
+		}
+		err := spam(t, outputsWithinInputLimit, budget)
+		requireScriptErrorCode(t, err, txscript.ErrScriptTooBig)
+		require.ErrorContains(t, err, "request exceeded")
+	})
 }
 
 func TestExecuteRejectsOversizedWitnessItem(t *testing.T) {

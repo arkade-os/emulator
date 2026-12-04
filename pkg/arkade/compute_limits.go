@@ -63,22 +63,11 @@ func DefaultComputeLimits() ComputeLimits {
 const requestInputBudget = 4
 
 const (
-	// maxInputWork caps the work one input may spend in the opcodes whose cost
-	// grows with the transaction rather than with their 520-byte operands:
-	// walking the asset and emulator packets, and hashing scripts, witnesses
-	// and metadata. A unit of work is about one byte hashed.
-	maxInputWork = 8 << 20
-
-	// maxRequestWork caps the work of a request across all its inputs.
+	maxInputWork   = 8 << 20
 	maxRequestWork = maxInputWork * requestInputBudget
-
-	// entryWork is the work charged per packet entry walked: an asset group,
-	// an asset input or output, or an emulator packet entry.
-	entryWork = 32
+	entryWork      = 32
 )
 
-// assetPacketWork is the work charged for one walk over every group, input and
-// output of packet.
 func assetPacketWork(packet asset.Packet) int {
 	n := len(packet)
 	for _, group := range packet {
@@ -178,9 +167,6 @@ func (b *ComputeBudget) charge(op byte) error {
 	return nil
 }
 
-// chargeWork counts n units of work against the request-wide budget and returns
-// an error once the request exceeds maxRequestWork. A nil budget is never
-// charged.
 func (b *ComputeBudget) chargeWork(n int) error {
 	if b == nil {
 		return nil

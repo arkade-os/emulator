@@ -2058,8 +2058,6 @@ func TestPacketIntrospectionOpcodes(t *testing.T) {
 	maxPayload := []byte{0xff, 0x00, 0xff}
 	maxPacket := extension.UnknownPacket{PacketType: maxPacketType, Data: maxPayload}
 
-	// Large packet (> MaxScriptElementSize = 520 bytes) to test that
-	// introspection opcodes reject content beyond the push limit.
 	const largePacketType = 4
 	largePayload := bytes.Repeat([]byte{0xab}, 1000)
 	largePacket := extension.UnknownPacket{PacketType: largePacketType, Data: largePayload}
@@ -2871,9 +2869,6 @@ func TestArkadeSighashSingleMasksExtensionOutput(t *testing.T) {
 	}
 }
 
-// TestArkadeSighashSingleWithSharedTxCache checks that engines of different
-// inputs sharing one TxCache each commit to their own output under
-// SIGHASH_SINGLE, matching an engine with a private cache.
 func TestArkadeSighashSingleWithSharedTxCache(t *testing.T) {
 	t.Parallel()
 
