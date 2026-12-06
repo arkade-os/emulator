@@ -250,6 +250,20 @@ The serialized packet is the value of an outer TLV record `(0x01, varint(content
 - `vin` is unique across the packet (one entry per vin, never two)
 - No trailing bytes after the last entry
 
+### Compressed scripts
+
+A packet may instead be sent under type byte `0x06`. Its layout is identical, except that each entry's `script` field holds a raw DEFLATE stream ([RFC 1951](https://www.rfc-editor.org/rfc/rfc1951), no zlib or gzip wrapper) that inflates to the Arkade Script bytecode. Witness blobs are not compressed. An extension carries at most one emulator packet: one of each type is rejected.
+
+On top of the rules above, a decoder must enforce:
+
+- `script_len` (the compressed length) `<= 10_000`, and the inflated script satisfies `1 <= len(script) <= 10_000`
+- the DEFLATE stream ends exactly at the end of the `script` field
+- the inflated scripts and the witness blobs of all entries together are at most `1_010_000` bytes
+
+Compression is transport only. The Arkade script hash, and so the tweaked key and the address, are computed over the inflated bytecode. The [Arkade sighash](#sighash-non-standard) hashes the packet in its uncompressed, witness-masked `0x01` form whichever type the transaction carries, because DEFLATE output depends on the encoder: a signature checked by an Arkade script therefore does not commit to the encoding.
+
+`OP_INSPECTPACKET` and `OP_INSPECTINPUTPACKET` return raw packet content by type, so a script asking for type `0x01` does not find a packet sent as `0x06`.
+
 ### Consensus relevance
 
 The Arkade opcodes `OP_INSPECTPACKET` (`0xf4`) and `OP_INSPECTINPUTPACKET` (`0xf5`) read the raw packet bytes for a given type from the current transaction or a previous Arkade transaction's extension. Any Arkade script that uses these opcodes is sensitive to the exact serialized form of the packet — i.e. the wire format above is part of the consensus surface for those scripts, and changes to it must be treated as a protocol change.

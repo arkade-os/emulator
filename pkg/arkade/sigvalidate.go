@@ -307,34 +307,25 @@ func maskExtensionOutput(tx *wire.MsgTx) (*wire.TxOut, int, error) {
 		if err != nil {
 			return nil, -1, nil
 		}
-		for j, pkt := range ext {
-			if pkt.Type() != PacketType {
-				continue
-			}
-			unknown, ok := pkt.(extension.UnknownPacket)
-			if !ok {
-				return nil, -1, nil
-			}
-			ip, err := DeserializeEmulatorPacket(unknown.Data)
-			if err != nil {
-				return nil, -1, nil
-			}
-			maskedData, err := serializeEmulatorPacketMasked(ip)
-			if err != nil {
-				return nil, -1, fmt.Errorf("reserialize masked emulator packet: %w", err)
-			}
-			ext[j] = extension.UnknownPacket{
-				PacketType: PacketType,
-				Data:       maskedData,
-			}
-			newScript, err := ext.Serialize()
-			if err != nil {
-				return nil, -1, fmt.Errorf("reserialize masked extension: %w", err)
-			}
-			return &wire.TxOut{Value: out.Value, PkScript: newScript}, i, nil
+		ip, j, err := findEmulatorPacket(ext)
+		if err != nil || j == -1 {
+			return nil, -1, nil
 		}
-		// Extension present but no emulator packet inside.
-		return nil, -1, nil
+		maskedData, err := serializeEmulatorPacketMasked(ip)
+		if err != nil {
+			return nil, -1, fmt.Errorf("reserialize masked emulator packet: %w", err)
+		}
+		// Always hashed as the uncompressed PacketType form: DEFLATE output
+		// is encoder-dependent, so the digest must not depend on it.
+		ext[j] = extension.UnknownPacket{
+			PacketType: PacketType,
+			Data:       maskedData,
+		}
+		newScript, err := ext.Serialize()
+		if err != nil {
+			return nil, -1, fmt.Errorf("reserialize masked extension: %w", err)
+		}
+		return &wire.TxOut{Value: out.Value, PkScript: newScript}, i, nil
 	}
 	return nil, -1, nil
 }
