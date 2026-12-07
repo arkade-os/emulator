@@ -2,6 +2,8 @@ package arkade
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"math/big"
 	"testing"
@@ -65,7 +67,31 @@ func TestCSFSBLS12381Signature(t *testing.T) {
 }
 
 func TestTransactionBLS12381SignatureOpcodes(t *testing.T) {
-	sign := newBLSSignatureFixture()
+	g2 := newBLSSignatureFixture()
+	t.Run("G2 signature", func(t *testing.T) {
+		testTransactionBLS12381SignatureOpcodes(t, g2.pubKey, g2.sign)
+	})
+
+	scalar := big.NewInt(123456789)
+	var publicKey bls12381.G2Affine
+	publicKey.ScalarMultiplicationBase(scalar)
+	encoded := publicKey.Bytes()
+	key := append([]byte{extPubKeyBLS12381G1Signature}, encoded[:]...)
+	t.Run("G1 signature", func(t *testing.T) {
+		testTransactionBLS12381SignatureOpcodes(t, key, func(t *testing.T, msg []byte) []byte {
+			const suite = "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_"
+			hash, err := bls12381.HashToG1(msg, []byte(suite))
+			require.NoError(t, err)
+			var signature bls12381.G1Affine
+			signature.ScalarMultiplication(&hash, scalar)
+			encoded := signature.Bytes()
+			return encoded[:]
+		})
+	})
+}
+
+func testTransactionBLS12381SignatureOpcodes(t *testing.T, key []byte, sign func(*testing.T, []byte) []byte) {
+	t.Helper()
 	for _, test := range []struct {
 		name        string
 		op          byte
@@ -84,7 +110,7 @@ func TestTransactionBLS12381SignatureOpcodes(t *testing.T) {
 			if test.op == OP_CHECKSIGADD {
 				builder.AddInt64(2)
 			}
-			builder.AddData(sign.pubKey).AddOp(test.op)
+			builder.AddData(key).AddOp(test.op)
 			if test.op == OP_CHECKSIGVERIFY {
 				builder.AddOp(OP_TRUE)
 			}
@@ -95,7 +121,7 @@ func TestTransactionBLS12381SignatureOpcodes(t *testing.T) {
 			require.NoError(t, err)
 			engine := runTapscriptLeaf(t, leaf, wire.TxWitness{nil}, 2_000_000)
 			digest := arkadeDigest(t, &engine.tx, 0, engine.prevOutFetcher, leaf, test.hashType)
-			sig := append(sign.sign(t, digest), test.suffix...)
+			sig := append(sign(t, digest), test.suffix...)
 			engine.SetStack(wire.TxWitness{sig})
 			err = engine.Execute()
 			if test.invalidSize {
@@ -177,4 +203,94 @@ func (f blsSignatureFixture) sign(t *testing.T, msg []byte) []byte {
 	sig.ScalarMultiplication(&hash, f.scalar)
 	sigBytes := sig.Bytes()
 	return sigBytes[:]
+}
+
+func TestCSFSBLS12381G1SignatureQuicknet(t *testing.T) {
+	// The public quicknet vector for round 34609143.
+	key, err := hex.DecodeString("13" + "83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d1064510d1f" +
+		"ec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a")
+	require.NoError(t, err)
+	sig, err := hex.DecodeString("a0c66a0573be9bb727000e0081cc4ddf2757c09f37def36ca0f35eb4d71198bdbf51e9b12a919087758cb7d38080e980")
+	require.NoError(t, err)
+	var round [8]byte
+	binary.BigEndian.PutUint64(round[:], 34609143)
+	message := sha256.Sum256(round[:])
+	binary.BigEndian.PutUint64(round[:], 34609144)
+	wrongRound := sha256.Sum256(round[:])
+
+	require.NoError(t, csfsLeaf(t, key, message[:], sig))
+
+	infinityKey := new(bls12381.G2Affine).Bytes()
+	infinitySig := new(bls12381.G1Affine).Bytes()
+	_, _, _, g2 := bls12381.Generators()
+	nonSubgroupKey := bls12381.MapToCurve2(&g2.X)
+	hash_to_curve.G2Isogeny(&nonSubgroupKey.X, &nonSubgroupKey.Y)
+	require.True(t, nonSubgroupKey.IsOnCurve())
+	require.False(t, nonSubgroupKey.IsInSubGroup())
+	badKey := nonSubgroupKey.Bytes()
+	var nonSubgroupSig bls12381.G1Affine
+	nonSubgroupSig.Y.SetUint64(2)
+	require.True(t, nonSubgroupSig.IsOnCurve())
+	require.False(t, nonSubgroupSig.IsInSubGroup())
+	badSig := nonSubgroupSig.Bytes()
+	uncompressedKey := bytes.Clone(key)
+	uncompressedKey[1] &^= 0x80
+	uncompressedSig := bytes.Clone(sig)
+	uncompressedSig[0] &^= 0x80
+	invalidFieldKey := bytes.Clone(key)
+	for i := 1; i < 49; i++ {
+		invalidFieldKey[i] = 0xff
+	}
+	invalidFieldKey[1] = 0x9f
+	invalidFieldSig := bytes.Repeat([]byte{0xff}, len(sig))
+	invalidFieldSig[0] = 0x9f
+
+	for _, tc := range []struct {
+		name          string
+		key, msg, sig []byte
+	}{
+		{"wrong round", key, wrongRound[:], sig},
+		{"short signature", key, message[:], sig[:47]},
+		{"signature with trailing sighash byte", key, message[:], append(bytes.Clone(sig), 1)},
+		{"uncompressed key", uncompressedKey, message[:], sig},
+		{"uncompressed signature", key, message[:], uncompressedSig},
+		{"noncanonical key coordinate", invalidFieldKey, message[:], sig},
+		{"noncanonical signature coordinate", key, message[:], invalidFieldSig},
+		{"infinity key", append([]byte{extPubKeyBLS12381G1Signature}, infinityKey[:]...), message[:], sig},
+		{"infinity signature", key, message[:], infinitySig[:]},
+		{"key outside subgroup", append([]byte{extPubKeyBLS12381G1Signature}, badKey[:]...), message[:], sig},
+		{"signature outside subgroup", key, message[:], badSig[:]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Error(t, csfsLeaf(t, tc.key, tc.msg, tc.sig))
+		})
+	}
+}
+
+func TestBLS12381G1SignatureSharesPairingBudget(t *testing.T) {
+	vm, err := newOpcodeEngine(buildOpcodeWorld(), 0)
+	require.NoError(t, err)
+	vm.taprootCtx = newTaprootExecutionCtxForLeaf(txscript.NewBaseTapLeaf([]byte{OP_TRUE}))
+	vm.SetStack(pairingFalseVectors())
+	require.NoError(t, invokeOpcodeWithData(OP_ECPAIRING, nil, vm))
+
+	_, _, _, publicKey := bls12381.Generators()
+	msg := []byte("Arkade BLS short signature budget test")
+	point, err := bls12381.HashToG1(msg, []byte("BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_"))
+	require.NoError(t, err)
+	keyBytes := publicKey.Bytes()
+	pubKey := append([]byte{extPubKeyBLS12381G1Signature}, keyBytes[:]...)
+	sigBytes := point.Bytes()
+
+	vm.SetStack([][]byte{nil, msg, pubKey})
+	require.NoError(t, invokeOpcodeWithData(OP_CHECKSIGFROMSTACK, nil, vm))
+
+	vm.SetStack([][]byte{sigBytes[:], msg, pubKey})
+	require.NoError(t, invokeOpcodeWithData(OP_CHECKSIGFROMSTACK, nil, vm))
+
+	g2Sig := newBLSSignatureFixture()
+	vm.SetStack([][]byte{g2Sig.sign(t, msg), msg, g2Sig.pubKey})
+	err = invokeOpcodeWithData(OP_CHECKSIGFROMSTACK, nil, vm)
+	requireScriptErrorCode(t, err, txscript.ErrScriptTooBig)
+	require.ErrorContains(t, err, "OP_ECPAIRING")
 }

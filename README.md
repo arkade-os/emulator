@@ -430,10 +430,11 @@ The Arkade VM's `OP_CHECKSIGFROMSTACK`, `OP_CHECKSIG`, `OP_CHECKSIGVERIFY`, and 
 | ECDSA/secp256k1 | `0x10` followed by the 33-byte compressed key | 64-byte compact signature |
 | ECDSA/P-256 | `0x11` followed by the 33-byte compressed key | 64-byte compact signature |
 | BLS12-381 | `0x12` followed by the 48-byte compressed G1 key | 96-byte compressed G2 signature |
+| BLS12-381 short signatures | `0x13` followed by the 96-byte compressed G2 key | 48-byte compressed G1 signature |
 
 For `OP_CHECKSIGFROMSTACK`, ECDSA takes a 32-byte digest and BLS takes the message bytes directly. The other three opcodes verify the Arkade sighash and accept an optional nonzero sighash byte after the signature.
 
-BLS uses the single-signature Basic ciphersuite `BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_`. It rejects infinity, noncanonical encodings, and points outside the required subgroups. Each nonempty BLS check consumes one unit of the same compute budget as `OP_ECPAIRING`, in addition to the signature opcode's own budget. That pairing budget defaults to two calls per input.
+BLS uses the single-signature Basic ciphersuites `BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_` for `0x12` and `BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_` for `0x13`. Both reject infinity, noncanonical encodings, and points outside the required subgroups. Each nonempty BLS check consumes one unit of the same compute budget as `OP_ECPAIRING`, in addition to the signature opcode's own budget. That pairing budget defaults to two calls per input.
 
 ### Elliptic Curve Operations
 
