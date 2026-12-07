@@ -43,7 +43,10 @@ func TestCompressedEmulatorPacket(t *testing.T) {
 
 	bobWallet, _, bobPubKey := setupWallet(t, ctx)
 	emulatorClient, emulatorPublicKey, conn := setupEmulatorClient(t, ctx)
-	defer conn.Close()
+	t.Cleanup(func() {
+		//nolint:errcheck
+		conn.Close()
+	})
 	indexerSvc := setupIndexer(t)
 
 	contract := createVtxoScriptWithArkadeScript(
