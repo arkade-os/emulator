@@ -32,8 +32,8 @@ func (c ComputeLimits) Validate() error {
 func DefaultComputeLimits() ComputeLimits {
 	// Aggregate-cost note: this table is deliberately a simple per-opcode
 	// lookup, not a grouped or weighted budget. If every listed opcode is pushed
-	// to its independent cap, the measured heavy-opcode aggregate is ~41 ms per
-	// input on an Apple M4 Pro. That is looser than the ~24 ms grouped design,
+	// to its independent cap, the pre-BLS12-381 benchmark was ~41 ms per
+	// input on an Apple M4 Pro. That was looser than the ~24 ms grouped design,
 	// but keeps the policy easy to read, configure, and reason about for now.
 	return ComputeLimits{
 		// Schnorr-class signature verification, ~84 µs each.
@@ -41,7 +41,7 @@ func DefaultComputeLimits() ComputeLimits {
 		OP_CHECKSIGVERIFY:    50,
 		OP_CHECKSIGADD:       50,
 		OP_CHECKSIGFROMSTACK: 50,
-		// Elliptic-curve point operations.
+		// Elliptic-curve point operations. Timings predate BLS12-381.
 		OP_ECADD:                1000, // ~3.7 µs
 		OP_ECMUL:                50,   // ~84 µs
 		OP_ECMULSCALARVERIFY:    50,   // ~84 µs
@@ -56,10 +56,9 @@ func DefaultComputeLimits() ComputeLimits {
 // request may spend in aggregate. The per-input caps reset for every input, so
 // without a request-wide budget an attacker multiplies the cost of the heavy
 // opcodes by the number of inputs it supplies, each input individually within
-// its limits. Four inputs' worth bounds the measured heavy-opcode aggregate of
-// a whole request at ~165 ms on an Apple M4 Pro while leaving ample headroom
-// for legitimate multi-input transactions, whose inputs each spend a small
-// fraction of the per-input caps.
+// its limits. Four inputs' worth corresponded to ~165 ms in the pre-BLS12-381
+// benchmark on an Apple M4 Pro, with headroom for typical multi-input
+// transactions that spend only a fraction of the per-input caps.
 const requestInputBudget = 4
 
 const (
