@@ -3,6 +3,9 @@ package arkade
 import (
 	"bytes"
 	"compress/flate"
+	"encoding/hex"
+	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/arkade-os/arkd/pkg/ark-lib/asset"
@@ -146,5 +149,46 @@ func TestArkadeSighashIgnoresPacketCompression(t *testing.T) {
 			arkadeDigest(t, plainTx, 0, fetcher, leafScript, flag),
 			arkadeDigest(t, compressedTx, 0, fetcher, leafScript, flag),
 		)
+	}
+}
+
+// Vectors shared with the other implementations. DEFLATE output is not
+// canonical, so they pin decoding only.
+func TestCompressedEmulatorPacketFixtures(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile("testdata/emulator_packet_compressed.json")
+	require.NoError(t, err)
+	var fix struct {
+		Valid []struct {
+			Name    string     `json:"name"`
+			Encoded string     `json:"encoded"`
+			Entries []rawEntry `json:"entries"`
+		} `json:"valid"`
+		Invalid []struct {
+			Name    string `json:"name"`
+			Encoded string `json:"encoded"`
+		} `json:"invalid"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &fix))
+	require.NotEmpty(t, fix.Valid)
+	require.NotEmpty(t, fix.Invalid)
+
+	for _, f := range fix.Valid {
+		t.Run(f.Name, func(t *testing.T) {
+			data, err := hex.DecodeString(f.Encoded)
+			require.NoError(t, err)
+			got, err := deserializeEmulatorPacket(data, true)
+			require.NoError(t, err)
+			require.Equal(t, EmulatorPacket(decodeEntries(f.Entries)), got)
+		})
+	}
+	for _, f := range fix.Invalid {
+		t.Run(f.Name, func(t *testing.T) {
+			data, err := hex.DecodeString(f.Encoded)
+			require.NoError(t, err)
+			_, err = deserializeEmulatorPacket(data, true)
+			require.Error(t, err)
+		})
 	}
 }
