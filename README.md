@@ -417,8 +417,23 @@ Arithmetic operands and results use the VM's minimally encoded BigNum format and
 | Word | Opcode | Hex | Input | Output | Description |
 |------|--------|-----|-------|--------|-------------|
 | OP_DIGEST | 195 | 0xc3 | data hash_type | hash | Pushes the digest of `data` under the algorithm selected by `hash_type`: `1`=SHA-256, `2`=SHA-1, `3`=RIPEMD-160, `4`=Keccak-256 (legacy/Ethereum, distinct from NIST SHA3), `5`=SHA3-256 (NIST). Any other `hash_type` fails the script. |
-| OP_CHECKSIGFROMSTACK | 204 | 0xcc | sig message pubkey | True/false | Verifies a 64-byte compact signature against the message and public key popped from the stack. Public keys are either legacy 32-byte x-only Schnorr/secp256k1 keys, `0x10 \|\| compressed secp256k1` for ECDSA/secp256k1, or `0x11 \|\| compressed P-256` for ECDSA/P-256. ECDSA messages must be 32-byte digests. If signature is empty, pushes empty vector. |
+| OP_CHECKSIGFROMSTACK | 204 | 0xcc | sig message pubkey | True/false | Verifies a signature against the message and public key popped from the stack. Pushes true for a valid signature or the empty vector for an empty signature. An invalid nonempty signature fails the script. See [signature schemes](#signature-schemes) for encodings. |
 | OP_MERKLEBRANCHROOT | 179 | 0xb3 | leaf_tag branch_tag proof leaf_data | computed_root | Computes a Merkle root using BIP-341 tagged hashes. If leaf_tag is empty, leaf_data (32 bytes) is used as a raw hash; otherwise computes `tagged_hash(leaf_tag, leaf_data)`. Walks the proof path with lexicographic sibling ordering. Pushes the 32-byte computed root. Use with `OP_EQUALVERIFY` to verify against an expected root. `OP_MERKLEBRANCHVERIFY` is an alias. |
+
+#### Signature schemes
+
+The Arkade VM's `OP_CHECKSIGFROMSTACK`, `OP_CHECKSIG`, `OP_CHECKSIGVERIFY`, and `OP_CHECKSIGADD` select the signature scheme from the public key encoding.
+
+| Scheme | Public key | Signature |
+|--------|------------|-----------|
+| Schnorr/secp256k1 | 32-byte x-only key | 64-byte Schnorr signature |
+| ECDSA/secp256k1 | `0x10` followed by the 33-byte compressed key | 64-byte compact signature |
+| ECDSA/P-256 | `0x11` followed by the 33-byte compressed key | 64-byte compact signature |
+| BLS12-381 | `0x12` followed by the 48-byte compressed G1 key | 96-byte compressed G2 signature |
+
+For `OP_CHECKSIGFROMSTACK`, ECDSA takes a 32-byte digest and BLS takes the message bytes directly. The other three opcodes verify the Arkade sighash and accept an optional nonzero sighash byte after the signature.
+
+BLS uses the single-signature Basic ciphersuite `BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_`. It rejects infinity, noncanonical encodings, and points outside the required subgroups. Each nonempty BLS check consumes one unit of the same compute budget as `OP_ECPAIRING`, in addition to the signature opcode's own budget. That pairing budget defaults to two calls per input.
 
 ### Elliptic Curve Operations
 

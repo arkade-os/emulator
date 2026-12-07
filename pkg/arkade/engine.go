@@ -321,7 +321,7 @@ func (vm *Engine) executeOpcode(op *opcode, data []byte) error {
 		}
 	}
 
-	if err := vm.chargeOpcode(op.value); err != nil {
+	if err := vm.chargeOpcode(op.value, op.name); err != nil {
 		return err
 	}
 
@@ -332,7 +332,7 @@ func (vm *Engine) executeOpcode(op *opcode, data []byte) error {
 // either its configured per-input limit or, when the engine was given a shared
 // ComputeBudget, the request-wide limit for op. Opcodes with no limit, and
 // executions outside a tapscript context, are never charged.
-func (vm *Engine) chargeOpcode(op byte) error {
+func (vm *Engine) chargeOpcode(op byte, name string) error {
 	if vm.taprootCtx == nil {
 		return nil
 	}
@@ -344,10 +344,10 @@ func (vm *Engine) chargeOpcode(op byte) error {
 		if vm.taprootCtx.opCounts[op] > limit {
 			return scriptError(txscript.ErrScriptTooBig,
 				fmt.Sprintf("opcode %s exceeded execution limit of %d",
-					opcodeArray[op].name, limit))
+					name, limit))
 		}
 	}
-	return vm.budget.charge(op)
+	return vm.budget.charge(op, name)
 }
 
 func (vm *Engine) chargeWork(n int) error {

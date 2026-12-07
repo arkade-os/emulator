@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/arkade-os/arkd/pkg/ark-lib/extension"
-	"github.com/btcsuite/btcd/btcec/v2/schnorr"
 	"github.com/btcsuite/btcd/chainhash/v2"
 	"github.com/btcsuite/btcd/txscript/v2"
 	"github.com/btcsuite/btcd/wire/v2"
@@ -364,23 +363,20 @@ type tapscriptSigVerifier struct {
 	pkBytes []byte
 
 	fullSigBytes []byte // cache key + nullfail comparison
-	coreSig      []byte // 64-byte r||s
+	coreSig      []byte
 
 	hashType txscript.SigHashType
 	vm       *Engine
 }
 
-// splitTaprootSig separates the 64-byte r||s core from an optional explicit
-// sighash-type byte. A bare 64-byte signature implies SIGHASH_DEFAULT; 65
-// bytes with a non-zero trailing byte carry an explicit type. Both Schnorr and
-// ECDSA use a 64-byte core, so this split is scheme-agnostic.
-func splitTaprootSig(rawSig []byte) ([]byte, txscript.SigHashType, error) {
+// splitTaprootSig separates the scheme's fixed-size signature from an optional
+// nonzero sighash-type byte.
+func splitTaprootSig(rawSig []byte, size int) ([]byte, txscript.SigHashType, error) {
 	switch {
-	case len(rawSig) == schnorr.SignatureSize: // 64 bytes
+	case len(rawSig) == size:
 		return rawSig, txscript.SigHashDefault, nil
-	case len(rawSig) == schnorr.SignatureSize+1 && rawSig[schnorr.SignatureSize] != 0:
-		return rawSig[:schnorr.SignatureSize],
-			txscript.SigHashType(rawSig[schnorr.SignatureSize]), nil
+	case len(rawSig) == size+1 && rawSig[size] != 0:
+		return rawSig[:size], txscript.SigHashType(rawSig[size]), nil
 	default:
 		return nil, 0, scriptError(txscript.ErrInvalidTaprootSigLen,
 			fmt.Sprintf("invalid sig len: %v", len(rawSig)))
@@ -393,11 +389,11 @@ func splitTaprootSig(rawSig []byte) ([]byte, txscript.SigHashType, error) {
 func newTapscriptSigVerifier(pkBytes, fullSigBytes []byte,
 	vm *Engine) (*tapscriptSigVerifier, error) {
 
-	scheme, err := parseSchemePubKey(pkBytes)
+	scheme, err := vm.parseSigCheckPubKey(pkBytes)
 	if err != nil {
 		return nil, err
 	}
-	coreSig, hashType, err := splitTaprootSig(fullSigBytes)
+	coreSig, hashType, err := splitTaprootSig(fullSigBytes, scheme.signatureSize())
 	if err != nil {
 		return nil, err
 	}

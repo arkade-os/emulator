@@ -2614,7 +2614,7 @@ func opcodeChecksigFromStack(op *opcode, data []byte, vm *Engine) error {
 		return nil
 	}
 
-	scheme, err := parseSchemePubKey(pubKey)
+	scheme, err := vm.parseSigCheckPubKey(pubKey)
 	if err != nil {
 		return err
 	}

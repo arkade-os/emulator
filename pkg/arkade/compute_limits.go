@@ -142,7 +142,7 @@ func WithComputeBudget(b *ComputeBudget) ExecuteOption {
 // charge counts one execution of op against the request-wide budget and returns
 // an error once op exceeds its aggregate limit. A nil budget, and opcodes with
 // no aggregate limit, are never charged.
-func (b *ComputeBudget) charge(op byte) error {
+func (b *ComputeBudget) charge(op byte, name string) error {
 	if b == nil {
 		return nil
 	}
@@ -161,7 +161,7 @@ func (b *ComputeBudget) charge(op byte) error {
 	if b.opCounts[op] > limit {
 		return scriptError(txscript.ErrScriptTooBig,
 			fmt.Sprintf("opcode %s exceeded request execution limit of %d",
-				opcodeArray[op].name, limit))
+				name, limit))
 	}
 	return nil
 }
