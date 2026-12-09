@@ -74,9 +74,9 @@ var curveByID = map[int64]*curveMeta{
 	},
 }
 
-// ecPair is one (G1, G2) input to a pairing-product check.
-// G1 coordinates are field elements; G2 coordinates are Fp2
-// elements represented as (c0, c1) per gnark's E2 layout.
+// ecPair is one (G1, G2) input to a pairing-product check. G1 coordinates are
+// field elements; G2 coordinates are Fp2 elements represented as (c0, c1) per
+// gnark's E2 layout.
 type ecPair struct {
 	g1X, g1Y                   *big.Int
 	g2XC0, g2XC1, g2YC0, g2YC1 *big.Int
@@ -84,6 +84,7 @@ type ecPair struct {
 
 var (
 	errECPointOffCurve   = errors.New("point not on curve")
+	errECG1NotInSubgroup = errors.New("G1 point not in r-subgroup")
 	errECG2NotInSubgroup = errors.New("G2 point not in r-subgroup")
 	errECPairingEmpty    = errors.New("pairing check requires at least one pair")
 )

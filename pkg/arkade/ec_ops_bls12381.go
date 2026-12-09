@@ -1,13 +1,10 @@
 package arkade
 
 import (
-	"errors"
 	"math/big"
 
 	gnarkbls12381 "github.com/consensys/gnark-crypto/ecc/bls12-381"
 )
-
-var errECG1NotInSubgroup = errors.New("G1 point not in r-subgroup")
 
 func ecAddBLS12381G1(x1, y1, x2, y2 *big.Int) (*big.Int, *big.Int, error) {
 	p1, err := bls12381G1(x1, y1)
@@ -54,25 +51,31 @@ func bls12381SubgroupG1(x, y *big.Int) (gnarkbls12381.G1Affine, error) {
 	return point, nil
 }
 
+func bls12381SubgroupG2(pair ecPair) (gnarkbls12381.G2Affine, error) {
+	var point gnarkbls12381.G2Affine
+	point.X.A0.SetBigInt(pair.g2XC0)
+	point.X.A1.SetBigInt(pair.g2XC1)
+	point.Y.A0.SetBigInt(pair.g2YC0)
+	point.Y.A1.SetBigInt(pair.g2YC1)
+	if !point.IsOnCurve() {
+		return point, errECPointOffCurve
+	}
+	if !point.IsInSubGroup() {
+		return point, errECG2NotInSubgroup
+	}
+	return point, nil
+}
+
 func bls12381PairingCheck(pairs []ecPair) (bool, error) {
 	g1s := make([]gnarkbls12381.G1Affine, len(pairs))
 	g2s := make([]gnarkbls12381.G2Affine, len(pairs))
 	for i, pair := range pairs {
-		point, err := bls12381SubgroupG1(pair.g1X, pair.g1Y)
-		if err != nil {
+		var err error
+		if g1s[i], err = bls12381SubgroupG1(pair.g1X, pair.g1Y); err != nil {
 			return false, err
 		}
-		g1s[i] = point
-		g2 := &g2s[i]
-		g2.X.A0.SetBigInt(pair.g2XC0)
-		g2.X.A1.SetBigInt(pair.g2XC1)
-		g2.Y.A0.SetBigInt(pair.g2YC0)
-		g2.Y.A1.SetBigInt(pair.g2YC1)
-		if !g2.IsOnCurve() {
-			return false, errECPointOffCurve
-		}
-		if !g2.IsInSubGroup() {
-			return false, errECG2NotInSubgroup
+		if g2s[i], err = bls12381SubgroupG2(pair); err != nil {
+			return false, err
 		}
 	}
 	return gnarkbls12381.PairingCheck(g1s, g2s)

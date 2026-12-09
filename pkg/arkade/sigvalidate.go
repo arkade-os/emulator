@@ -369,8 +369,6 @@ type tapscriptSigVerifier struct {
 	vm       *Engine
 }
 
-// splitTaprootSig separates the scheme's fixed-size signature from an optional
-// nonzero sighash-type byte.
 func splitTaprootSig(rawSig []byte, size int) ([]byte, txscript.SigHashType, error) {
 	switch {
 	case len(rawSig) == size:
