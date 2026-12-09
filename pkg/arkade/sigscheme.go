@@ -1,7 +1,6 @@
 package arkade
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"math/big"
@@ -20,49 +19,47 @@ const (
 	schemeSchnorrSecp256k1 sigScheme = iota
 	schemeECDSASecp256k1
 	schemeECDSASecp256r1
-	schemeBLS12381
-	schemeBLS12381G1Signature
+	schemeBLSMinPk
+	schemeBLSMinSig
 )
 
 const (
-	extPubKeyECDSASecp256k1      = 0x10
-	extPubKeyECDSASecp256r1      = 0x11
-	extPubKeyBLS12381            = 0x12
-	extPubKeyBLS12381G1Signature = 0x13
+	extPubKeyECDSASecp256k1 = 0x10
+	extPubKeyECDSASecp256r1 = 0x11
+	extPubKeyBLSMinPk       = 0x12
+	extPubKeyBLSMinSig      = 0x13
 )
 
+// The Basic ciphersuites of
+// https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-bls-signature#section-4.2.1
 const (
-	bls12381SignatureDST   = "BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_"
-	bls12381G1SignatureDST = "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_"
+	blsMinPkDST  = "BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_"
+	blsMinSigDST = "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_"
 )
+
+var blsNegG1, blsNegG2 = negatedBLSGenerators()
 
 type schemeKey struct {
-	scheme   sigScheme
-	secpPub  *btcec.PublicKey
-	nistPub  *ecdsa.PublicKey
-	blsPub   *bls12381.G1Affine
-	blsG2Pub *bls12381.G2Affine
-}
-
-func isBLS12381PubKey(pkBytes []byte) bool {
-	return len(pkBytes) == 1+bls12381.SizeOfG1AffineCompressed && pkBytes[0] == extPubKeyBLS12381
-}
-
-func isBLS12381G1SignaturePubKey(pkBytes []byte) bool {
-	return len(pkBytes) == 1+bls12381.SizeOfG2AffineCompressed && pkBytes[0] == extPubKeyBLS12381G1Signature
+	scheme       sigScheme
+	secpPub      *btcec.PublicKey
+	nistPub      *ecdsa.PublicKey
+	blsMinPkPub  *bls12381.G1Affine
+	blsMinSigPub *bls12381.G2Affine
 }
 
 func (vm *Engine) parseSigCheckPubKey(pkBytes []byte) (*schemeKey, error) {
-	if isBLS12381PubKey(pkBytes) || isBLS12381G1SignaturePubKey(pkBytes) {
+	key, err := parseSchemePubKey(pkBytes)
+	if err != nil {
+		return nil, err
+	}
+	if key.scheme == schemeBLSMinPk || key.scheme == schemeBLSMinSig {
 		if err := vm.chargeOpcode(OP_ECPAIRING, "OP_ECPAIRING"); err != nil {
 			return nil, err
 		}
 	}
-	return parseSchemePubKey(pkBytes)
+	return key, nil
 }
 
-// parseSchemePubKey keeps legacy 32-byte x-only keys as Schnorr/secp256k1 and
-// uses one-byte prefixes for extended ECDSA and BLS keys.
 func parseSchemePubKey(pkBytes []byte) (*schemeKey, error) {
 	if len(pkBytes) == 0 {
 		return nil, scriptError(txscript.ErrTaprootPubkeyIsEmpty, "")
@@ -76,37 +73,9 @@ func parseSchemePubKey(pkBytes []byte) (*schemeKey, error) {
 		return &schemeKey{scheme: schemeSchnorrSecp256k1, secpPub: pk}, nil
 	}
 
-	prefix := pkBytes[0]
-	key := pkBytes[1:]
-
-	if isBLS12381PubKey(pkBytes) {
-		var pk bls12381.G1Affine
-		if _, err := pk.SetBytes(key); err != nil || pk.IsInfinity() {
-			return nil, scriptError(txscript.ErrInvalidStackOperation,
-				"invalid BLS12-381 pubkey")
-		}
-		return &schemeKey{scheme: schemeBLS12381, blsPub: &pk}, nil
-	}
-
-	if isBLS12381G1SignaturePubKey(pkBytes) {
-		var pk bls12381.G2Affine
-		if _, err := pk.SetBytes(key); err != nil || pk.IsInfinity() {
-			return nil, scriptError(txscript.ErrInvalidStackOperation, "invalid BLS12-381 G2 pubkey")
-		}
-		canonical := pk.Bytes()
-		if !bytes.Equal(key, canonical[:]) {
-			return nil, scriptError(txscript.ErrInvalidStackOperation, "noncanonical BLS12-381 G2 pubkey")
-		}
-		return &schemeKey{scheme: schemeBLS12381G1Signature, blsG2Pub: &pk}, nil
-	}
-
-	if len(key) != 33 {
-		return nil, scriptError(txscript.ErrDiscourageUpgradeablePubKeyType,
-			"unsupported pubkey scheme")
-	}
-
-	switch prefix {
-	case extPubKeyECDSASecp256k1:
+	prefix, key := pkBytes[0], pkBytes[1:]
+	switch {
+	case prefix == extPubKeyECDSASecp256k1 && len(key) == 33:
 		pk, err := secp.ParsePubKey(key)
 		if err != nil {
 			return nil, scriptError(txscript.ErrInvalidStackOperation,
@@ -114,7 +83,7 @@ func parseSchemePubKey(pkBytes []byte) (*schemeKey, error) {
 		}
 		return &schemeKey{scheme: schemeECDSASecp256k1, secpPub: pk}, nil
 
-	case extPubKeyECDSASecp256r1:
+	case prefix == extPubKeyECDSASecp256r1 && len(key) == 33:
 		x, y := elliptic.UnmarshalCompressed(elliptic.P256(), key)
 		if x == nil {
 			return nil, scriptError(txscript.ErrInvalidStackOperation,
@@ -133,6 +102,22 @@ func parseSchemePubKey(pkBytes []byte) (*schemeKey, error) {
 		}
 		return &schemeKey{scheme: schemeECDSASecp256r1, nistPub: pk}, nil
 
+	case prefix == extPubKeyBLSMinPk && len(key) == bls12381.SizeOfG1AffineCompressed:
+		var pk bls12381.G1Affine
+		if !decodeBLSPoint(&pk, key, bls12381.SizeOfG1AffineCompressed) {
+			return nil, scriptError(txscript.ErrInvalidStackOperation,
+				"invalid bls12-381 min-pk pubkey")
+		}
+		return &schemeKey{scheme: schemeBLSMinPk, blsMinPkPub: &pk}, nil
+
+	case prefix == extPubKeyBLSMinSig && len(key) == bls12381.SizeOfG2AffineCompressed:
+		var pk bls12381.G2Affine
+		if !decodeBLSPoint(&pk, key, bls12381.SizeOfG2AffineCompressed) {
+			return nil, scriptError(txscript.ErrInvalidStackOperation,
+				"invalid bls12-381 min-sig pubkey")
+		}
+		return &schemeKey{scheme: schemeBLSMinSig, blsMinSigPub: &pk}, nil
+
 	default:
 		return nil, scriptError(txscript.ErrDiscourageUpgradeablePubKeyType,
 			"unsupported pubkey scheme")
@@ -141,12 +126,13 @@ func parseSchemePubKey(pkBytes []byte) (*schemeKey, error) {
 
 func (k *schemeKey) signatureSize() int {
 	switch k.scheme {
-	case schemeBLS12381:
+	case schemeBLSMinPk:
 		return bls12381.SizeOfG2AffineCompressed
-	case schemeBLS12381G1Signature:
+	case schemeBLSMinSig:
 		return bls12381.SizeOfG1AffineCompressed
+	default:
+		return schnorr.SignatureSize
 	}
-	return schnorr.SignatureSize
 }
 
 func (k *schemeKey) verify(msg, sig []byte) bool {
@@ -170,58 +156,63 @@ func (k *schemeKey) verify(msg, sig []byte) bool {
 		}
 		return verifyECDSASecp256r1(k.nistPub, msg, sig)
 
-	case schemeBLS12381:
-		return verifyBLS12381(k.blsPub, msg, sig)
-	case schemeBLS12381G1Signature:
-		return verifyBLS12381G1Signature(k.blsG2Pub, msg, sig)
+	case schemeBLSMinPk:
+		return verifyBLSMinPk(k.blsMinPkPub, msg, sig)
+
+	case schemeBLSMinSig:
+		return verifyBLSMinSig(k.blsMinSigPub, msg, sig)
 	}
 	return false
 }
 
-func verifyBLS12381(pub *bls12381.G1Affine, msg, sig []byte) bool {
-	if len(sig) != bls12381.SizeOfG2AffineCompressed {
+func verifyBLSMinPk(pub *bls12381.G1Affine, msg, sigBytes []byte) bool {
+	var sig bls12381.G2Affine
+	if !decodeBLSPoint(&sig, sigBytes, bls12381.SizeOfG2AffineCompressed) {
 		return false
 	}
-	var signature bls12381.G2Affine
-	if _, err := signature.SetBytes(sig); err != nil || signature.IsInfinity() {
-		return false
-	}
-	hashedMessage, err := bls12381.HashToG2(msg, []byte(bls12381SignatureDST))
+	hashed, err := bls12381.HashToG2(msg, []byte(blsMinPkDST))
 	if err != nil {
 		return false
 	}
-	_, _, generator, _ := bls12381.Generators()
-	generator.Neg(&generator)
 	valid, err := bls12381.PairingCheck(
-		[]bls12381.G1Affine{*pub, generator},
-		[]bls12381.G2Affine{hashedMessage, signature},
+		[]bls12381.G1Affine{*pub, blsNegG1},
+		[]bls12381.G2Affine{hashed, sig},
 	)
 	return err == nil && valid
 }
 
-func verifyBLS12381G1Signature(pub *bls12381.G2Affine, msg, sig []byte) bool {
-	if len(sig) != bls12381.SizeOfG1AffineCompressed {
+func verifyBLSMinSig(pub *bls12381.G2Affine, msg, sigBytes []byte) bool {
+	var sig bls12381.G1Affine
+	if !decodeBLSPoint(&sig, sigBytes, bls12381.SizeOfG1AffineCompressed) {
 		return false
 	}
-	var signature bls12381.G1Affine
-	if _, err := signature.SetBytes(sig); err != nil || signature.IsInfinity() {
-		return false
-	}
-	canonical := signature.Bytes()
-	if !bytes.Equal(sig, canonical[:]) {
-		return false
-	}
-	hashedMessage, err := bls12381.HashToG1(msg, []byte(bls12381G1SignatureDST))
+	hashed, err := bls12381.HashToG1(msg, []byte(blsMinSigDST))
 	if err != nil {
 		return false
 	}
-	_, _, _, generator := bls12381.Generators()
-	generator.Neg(&generator)
 	valid, err := bls12381.PairingCheck(
-		[]bls12381.G1Affine{hashedMessage, signature},
-		[]bls12381.G2Affine{*pub, generator},
+		[]bls12381.G1Affine{hashed, sig},
+		[]bls12381.G2Affine{*pub, blsNegG2},
 	)
 	return err == nil && valid
+}
+
+func decodeBLSPoint(p interface {
+	SetBytes([]byte) (int, error)
+	IsInfinity() bool
+}, b []byte, compressedSize int) bool {
+	if len(b) != compressedSize {
+		return false
+	}
+	_, err := p.SetBytes(b)
+	return err == nil && !p.IsInfinity()
+}
+
+func negatedBLSGenerators() (bls12381.G1Affine, bls12381.G2Affine) {
+	_, _, g1, g2 := bls12381.Generators()
+	g1.Neg(&g1)
+	g2.Neg(&g2)
+	return g1, g2
 }
 
 func verifyECDSASecp256k1(pub *btcec.PublicKey, msg, sig []byte) bool {

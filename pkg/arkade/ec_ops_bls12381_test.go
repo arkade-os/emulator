@@ -71,10 +71,7 @@ func TestBLS12381Pairing(t *testing.T) {
 	negY.Neg(&g1.Y)
 	pair := bls12381TestStack(&g1.X, &g1.Y, &g2.X.A1, &g2.X.A0, &g2.Y.A1, &g2.Y.A0)
 	inversePair := bls12381TestStack(&g1.X, &negY, &g2.X.A1, &g2.X.A0, &g2.Y.A1, &g2.Y.A0)
-	wrongSubgroup := bls12381.MapToCurve2(&g2.X)
-	hash_to_curve.G2Isogeny(&wrongSubgroup.X, &wrongSubgroup.Y)
-	require.True(t, wrongSubgroup.IsOnCurve())
-	require.False(t, wrongSubgroup.IsInSubGroup())
+	_, wrongSubgroup := blsPointsOutsideSubgroup(t)
 	wrongSubgroupPair := bls12381TestStack(
 		&g1.X, &g1.Y, &wrongSubgroup.X.A1, &wrongSubgroup.X.A0, &wrongSubgroup.Y.A1, &wrongSubgroup.Y.A0,
 	)
@@ -115,6 +112,23 @@ func TestBLS12381Pairing(t *testing.T) {
 			require.Equal(t, tc.want, vm.GetStack())
 		})
 	}
+}
+
+func blsPointsOutsideSubgroup(t *testing.T) (bls12381.G1Affine, bls12381.G2Affine) {
+	t.Helper()
+	var g1 bls12381.G1Affine
+	g1.Y.SetUint64(2)
+	_, _, _, generator := bls12381.Generators()
+	g2 := bls12381.MapToCurve2(&generator.X)
+	hash_to_curve.G2Isogeny(&g2.X, &g2.Y)
+	for _, point := range []interface {
+		IsOnCurve() bool
+		IsInSubGroup() bool
+	}{&g1, &g2} {
+		require.True(t, point.IsOnCurve())
+		require.False(t, point.IsInSubGroup())
+	}
+	return g1, g2
 }
 
 func bls12381TestStack(coords ...*fp.Element) [][]byte {
