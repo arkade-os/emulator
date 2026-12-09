@@ -139,6 +139,7 @@ func TestSignerUpgradeEncoding(t *testing.T) {
 		"no leaves":       func(u *SignerUpgrade) { u.Leaves = nil },
 		"empty leaf":      func(u *SignerUpgrade) { u.Leaves[1] = nil },
 		"role leaf range": func(u *SignerUpgrade) { u.Roles[0].Leaf = 2 },
+		"negative key":    func(u *SignerUpgrade) { u.Roles[0].Key = -1 },
 		"duplicate role":  func(u *SignerUpgrade) { u.Roles = append(u.Roles, u.Roles[0]) },
 		"unsorted roles": func(u *SignerUpgrade) {
 			u.Roles = []SignerRole{{Leaf: 1, Key: 0, ScriptHash: f.hash}, {Leaf: 0, Key: 1, ScriptHash: f.hash}}
