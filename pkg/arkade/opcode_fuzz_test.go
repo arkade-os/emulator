@@ -428,11 +428,11 @@ type ecCurveCaseBuilder struct{ coordPushes int }
 func (b ecCurveCaseBuilder) Build(data []byte, world *opcodeFuzzWorld) opcodeFuzzCase {
 	c := defaultCaseBuilder{}.Build(data, world)
 	salted := saltedBytes(data, 0xec)
+	curveID := scriptNum(int64(salted[0]) % 5)
 	items := make([][]byte, 0, b.coordPushes+1)
 	for i := range b.coordPushes {
-		items = append(items, ecFuzzCoord(salted, byte(i)))
+		items = append(items, ecFuzzCoord(salted, byte(i), int64(curveID)))
 	}
-	curveID := scriptNum(int64(salted[0]) % 5) // bias toward 0..2 valid, 3..4 invalid
 	items = append(items, curveID.Bytes())
 	c.stackPushes = items
 	return c
@@ -448,14 +448,14 @@ func (ecPairingFuzzCaseBuilder) Build(data []byte, world *opcodeFuzzWorld) opcod
 	salted := saltedBytes(data, 0xed)
 	// 0..19 covers below, at, and just past maxECPairingCount = 16
 	pairCount := int64(salted[0]) % 20
+	curveID := scriptNum(int64(salted[1]) % 5)
 	items := make([][]byte, 0, 6*int(pairCount)+2)
 	for i := int64(0); i < pairCount; i++ {
 		for j := byte(0); j < 6; j++ {
-			items = append(items, ecFuzzCoord(salted, byte(i)*7+j))
+			items = append(items, ecFuzzCoord(salted, byte(i)*7+j, int64(curveID)))
 		}
 	}
 	items = append(items, scriptNum(pairCount).Bytes())
-	curveID := scriptNum(int64(salted[1]) % 5)
 	items = append(items, curveID.Bytes())
 	c.stackPushes = items
 	return c
@@ -464,15 +464,20 @@ func (ecPairingFuzzCaseBuilder) Build(data []byte, world *opcodeFuzzWorld) opcod
 // ecFuzzCoord builds a random-but-canonical BigNum byte slice from the fuzz
 // seed so most fuzz inputs survive minimal-encoding checks and let the opcode
 // reach its curve-specific validation paths.
-func ecFuzzCoord(seed []byte, salt byte) []byte {
+func ecFuzzCoord(seed []byte, salt byte, curveID int64) []byte {
 	src := saltedBytes(seed, salt)
-	// Length 0..32 bytes covers small, medium, and full-32-byte coordinates.
-	length := int(src[0]) % 33
+	maxLen := 32
+	if curveID == CurveBLS12381 {
+		maxLen = 48
+	}
+	length := int(src[0]) % (maxLen + 1)
 	if length == 0 {
 		return nil
 	}
 	raw := make([]byte, length)
-	copy(raw, src[1:])
+	if n := copy(raw, src[1:]); n < len(raw) {
+		copy(raw[n:], saltedBytes(src, salt))
+	}
 	// Drop sign bit on the last byte so the BigNum is non-negative
 	// most of the time. Coordinates are non-negative in the EC opcodes.
 	raw[length-1] &= 0x7f

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math/big"
 
+	gnarkbls12381fp "github.com/consensys/gnark-crypto/ecc/bls12-381/fp"
+	gnarkbls12381fr "github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
 	gnarkbn254 "github.com/consensys/gnark-crypto/ecc/bn254"
 	gnarkbn254fp "github.com/consensys/gnark-crypto/ecc/bn254/fp"
 	gnarkbn254fr "github.com/consensys/gnark-crypto/ecc/bn254/fr"
@@ -22,6 +24,7 @@ const (
 	CurveSecp256k1 int64 = 0
 	CurveSecp256r1 int64 = 1
 	CurveAltBN128  int64 = 2
+	CurveBLS12381  int64 = 3
 )
 
 // maxECPairingCount is the maximum number of (G1, G2) pairs OP_ECPAIRING
@@ -29,17 +32,17 @@ const (
 // CPU cost of a pairing-product check must be bounded deterministically.
 const maxECPairingCount = 16
 
-// alt_bn128 (G1, G2, pairing) and secp256k1 (G1) use gnark-crypto v0.19.2.
+// alt_bn128, BLS12-381, and secp256k1 use gnark-crypto.
 // secp256r1 / NIST P-256 is not in gnark-crypto, so it uses Go's standard
 // crypto/elliptic.P256() — itself backed by crypto/internal/nistec and used
 // in crypto/tls, crypto/ecdsa, and crypto/ecdh.
 
 type curveMeta struct {
-	id              int64
-	name            string
-	fieldModulus    *big.Int
-	groupOrder      *big.Int
-	supportsPairing bool
+	id           int64
+	name         string
+	fieldModulus *big.Int
+	groupOrder   *big.Int
+	pairingCheck func([]ecPair) (bool, error)
 }
 
 var curveByID = map[int64]*curveMeta{
@@ -56,16 +59,23 @@ var curveByID = map[int64]*curveMeta{
 		groupOrder:   new(big.Int).Set(elliptic.P256().Params().N),
 	},
 	CurveAltBN128: {
-		id:              CurveAltBN128,
-		name:            "alt_bn128",
-		fieldModulus:    gnarkbn254fp.Modulus(),
-		groupOrder:      gnarkbn254fr.Modulus(),
-		supportsPairing: true,
+		id:           CurveAltBN128,
+		name:         "alt_bn128",
+		fieldModulus: gnarkbn254fp.Modulus(),
+		groupOrder:   gnarkbn254fr.Modulus(),
+		pairingCheck: bn254PairingCheck,
+	},
+	CurveBLS12381: {
+		id:           CurveBLS12381,
+		name:         "bls12-381",
+		fieldModulus: gnarkbls12381fp.Modulus(),
+		groupOrder:   gnarkbls12381fr.Modulus(),
+		pairingCheck: bls12381PairingCheck,
 	},
 }
 
-// ecPair is one (G1, G2) input to an EIP-197-style pairing-product check
-// on alt_bn128. G1 coordinates are field elements; G2 coordinates are Fp2
+// ecPair is one (G1, G2) input to a pairing-product check.
+// G1 coordinates are field elements; G2 coordinates are Fp2
 // elements represented as (c0, c1) per gnark's E2 layout.
 type ecPair struct {
 	g1X, g1Y                   *big.Int
@@ -224,7 +234,7 @@ func opcodeECPairing(op *opcode, _ []byte, vm *Engine) error {
 	if err != nil {
 		return err
 	}
-	if !meta.supportsPairing {
+	if meta.pairingCheck == nil {
 		return scriptError(txscript.ErrInvalidStackOperation,
 			fmt.Sprintf("curve %s does not support pairing", meta.name))
 	}
@@ -291,7 +301,7 @@ func opcodeECPairing(op *opcode, _ []byte, vm *Engine) error {
 		}
 	}
 
-	ok, err := bn254PairingCheck(pairs)
+	ok, err := meta.pairingCheck(pairs)
 	if err != nil {
 		return scriptError(txscript.ErrInvalidStackOperation, err.Error())
 	}
@@ -308,6 +318,8 @@ func ecAdd(curveID int64, x1, y1, x2, y2 *big.Int) (*big.Int, *big.Int, error) {
 		return ecAddSecp256r1(x1, y1, x2, y2)
 	case CurveAltBN128:
 		return ecAddBN254G1(x1, y1, x2, y2)
+	case CurveBLS12381:
+		return ecAddBLS12381G1(x1, y1, x2, y2)
 	default:
 		return nil, nil, fmt.Errorf("unsupported curve id %d", curveID)
 	}
@@ -322,6 +334,8 @@ func ecMul(curveID int64, x, y, k *big.Int) (*big.Int, *big.Int, error) {
 		return ecMulSecp256r1(x, y, k)
 	case CurveAltBN128:
 		return ecMulBN254G1(x, y, k)
+	case CurveBLS12381:
+		return ecMulBLS12381G1(x, y, k)
 	default:
 		return nil, nil, fmt.Errorf("unsupported curve id %d", curveID)
 	}

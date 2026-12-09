@@ -9,6 +9,7 @@ import (
 	btcecdsa "github.com/btcsuite/btcd/btcec/v2/ecdsa"
 	"github.com/btcsuite/btcd/btcec/v2/schnorr"
 	"github.com/btcsuite/btcd/txscript/v2"
+	bls12381 "github.com/consensys/gnark-crypto/ecc/bls12-381"
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 )
 
@@ -18,21 +19,39 @@ const (
 	schemeSchnorrSecp256k1 sigScheme = iota
 	schemeECDSASecp256k1
 	schemeECDSASecp256r1
+	schemeBLS12381
 )
 
 const (
 	extPubKeyECDSASecp256k1 = 0x10
 	extPubKeyECDSASecp256r1 = 0x11
+	extPubKeyBLS12381       = 0x12
 )
+
+const bls12381SignatureDST = "BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_"
 
 type schemeKey struct {
 	scheme  sigScheme
 	secpPub *btcec.PublicKey
 	nistPub *ecdsa.PublicKey
+	blsPub  *bls12381.G1Affine
+}
+
+func isBLS12381PubKey(pkBytes []byte) bool {
+	return len(pkBytes) == 1+bls12381.SizeOfG1AffineCompressed && pkBytes[0] == extPubKeyBLS12381
+}
+
+func (vm *Engine) parseSigCheckPubKey(pkBytes []byte) (*schemeKey, error) {
+	if isBLS12381PubKey(pkBytes) {
+		if err := vm.chargeOpcode(OP_ECPAIRING, "OP_ECPAIRING"); err != nil {
+			return nil, err
+		}
+	}
+	return parseSchemePubKey(pkBytes)
 }
 
 // parseSchemePubKey keeps legacy 32-byte x-only keys as Schnorr/secp256k1 and
-// uses one-byte prefixes for extended ECDSA keys.
+// uses one-byte prefixes for extended ECDSA and BLS keys.
 func parseSchemePubKey(pkBytes []byte) (*schemeKey, error) {
 	if len(pkBytes) == 0 {
 		return nil, scriptError(txscript.ErrTaprootPubkeyIsEmpty, "")
@@ -48,6 +67,15 @@ func parseSchemePubKey(pkBytes []byte) (*schemeKey, error) {
 
 	prefix := pkBytes[0]
 	key := pkBytes[1:]
+
+	if isBLS12381PubKey(pkBytes) {
+		var pk bls12381.G1Affine
+		if _, err := pk.SetBytes(key); err != nil || pk.IsInfinity() {
+			return nil, scriptError(txscript.ErrInvalidStackOperation,
+				"invalid BLS12-381 pubkey")
+		}
+		return &schemeKey{scheme: schemeBLS12381, blsPub: &pk}, nil
+	}
 
 	if len(key) != 33 {
 		return nil, scriptError(txscript.ErrDiscourageUpgradeablePubKeyType,
@@ -88,8 +116,13 @@ func parseSchemePubKey(pkBytes []byte) (*schemeKey, error) {
 	}
 }
 
-// verify uses msg directly. For ECDSA that must already be a 32-byte digest;
-// the opcode deliberately does not hash stack data for the caller.
+func (k *schemeKey) signatureSize() int {
+	if k.scheme == schemeBLS12381 {
+		return bls12381.SizeOfG2AffineCompressed
+	}
+	return schnorr.SignatureSize
+}
+
 func (k *schemeKey) verify(msg, sig []byte) bool {
 	switch k.scheme {
 	case schemeSchnorrSecp256k1:
@@ -110,8 +143,32 @@ func (k *schemeKey) verify(msg, sig []byte) bool {
 			return false
 		}
 		return verifyECDSASecp256r1(k.nistPub, msg, sig)
+
+	case schemeBLS12381:
+		return verifyBLS12381(k.blsPub, msg, sig)
 	}
 	return false
+}
+
+func verifyBLS12381(pub *bls12381.G1Affine, msg, sig []byte) bool {
+	if len(sig) != bls12381.SizeOfG2AffineCompressed {
+		return false
+	}
+	var signature bls12381.G2Affine
+	if _, err := signature.SetBytes(sig); err != nil || signature.IsInfinity() {
+		return false
+	}
+	hashedMessage, err := bls12381.HashToG2(msg, []byte(bls12381SignatureDST))
+	if err != nil {
+		return false
+	}
+	_, _, generator, _ := bls12381.Generators()
+	generator.Neg(&generator)
+	valid, err := bls12381.PairingCheck(
+		[]bls12381.G1Affine{*pub, generator},
+		[]bls12381.G2Affine{hashedMessage, signature},
+	)
+	return err == nil && valid
 }
 
 func verifyECDSASecp256k1(pub *btcec.PublicKey, msg, sig []byte) bool {

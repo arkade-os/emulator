@@ -417,8 +417,23 @@ Arithmetic operands and results use the VM's minimally encoded BigNum format and
 | Word | Opcode | Hex | Input | Output | Description |
 |------|--------|-----|-------|--------|-------------|
 | OP_DIGEST | 195 | 0xc3 | data hash_type | hash | Pushes the digest of `data` under the algorithm selected by `hash_type`: `1`=SHA-256, `2`=SHA-1, `3`=RIPEMD-160, `4`=Keccak-256 (legacy/Ethereum, distinct from NIST SHA3), `5`=SHA3-256 (NIST). Any other `hash_type` fails the script. |
-| OP_CHECKSIGFROMSTACK | 204 | 0xcc | sig message pubkey | True/false | Verifies a 64-byte compact signature against the message and public key popped from the stack. Public keys are either legacy 32-byte x-only Schnorr/secp256k1 keys, `0x10 \|\| compressed secp256k1` for ECDSA/secp256k1, or `0x11 \|\| compressed P-256` for ECDSA/P-256. ECDSA messages must be 32-byte digests. If signature is empty, pushes empty vector. |
+| OP_CHECKSIGFROMSTACK | 204 | 0xcc | sig message pubkey | True/false | Verifies a signature against the message and public key popped from the stack. Pushes true for a valid signature or the empty vector for an empty signature. An invalid nonempty signature fails the script. See [signature schemes](#signature-schemes) for encodings. |
 | OP_MERKLEBRANCHROOT | 179 | 0xb3 | leaf_tag branch_tag proof leaf_data | computed_root | Computes a Merkle root using BIP-341 tagged hashes. If leaf_tag is empty, leaf_data (32 bytes) is used as a raw hash; otherwise computes `tagged_hash(leaf_tag, leaf_data)`. Walks the proof path with lexicographic sibling ordering. Pushes the 32-byte computed root. Use with `OP_EQUALVERIFY` to verify against an expected root. `OP_MERKLEBRANCHVERIFY` is an alias. |
+
+#### Signature schemes
+
+The Arkade VM's `OP_CHECKSIGFROMSTACK`, `OP_CHECKSIG`, `OP_CHECKSIGVERIFY`, and `OP_CHECKSIGADD` select the signature scheme from the public key encoding.
+
+| Scheme | Public key | Signature |
+|--------|------------|-----------|
+| Schnorr/secp256k1 | 32-byte x-only key | 64-byte Schnorr signature |
+| ECDSA/secp256k1 | `0x10` followed by the 33-byte compressed key | 64-byte compact signature |
+| ECDSA/P-256 | `0x11` followed by the 33-byte compressed key | 64-byte compact signature |
+| BLS12-381 | `0x12` followed by the 48-byte compressed G1 key | 96-byte compressed G2 signature |
+
+For `OP_CHECKSIGFROMSTACK`, ECDSA takes a 32-byte digest and BLS takes the message bytes directly. The other three opcodes verify the Arkade sighash and accept an optional nonzero sighash byte after the signature.
+
+BLS uses the single-signature Basic ciphersuite `BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_`. It rejects infinity, noncanonical encodings, and points outside the required subgroups. Each nonempty BLS check consumes one unit of the same compute budget as `OP_ECPAIRING`, in addition to the signature opcode's own budget. That pairing budget defaults to two calls per input.
 
 ### Elliptic Curve Operations
 
@@ -426,7 +441,7 @@ Arithmetic operands and results use the VM's minimally encoded BigNum format and
 |------|--------|-----|-------|--------|-------------|
 | OP_ECADD | 224 | 0xe0 | x1 y1 x2 y2 curve_id | x3 y3 | Adds two affine points on the selected curve. Coordinates are Arkade BigNums; `(0, 0)` represents the point at infinity. Fails on unsupported `curve_id`, non-minimal BigNums, negative or out-of-field coordinates, and off-curve points. |
 | OP_ECMUL | 225 | 0xe1 | x y k curve_id | x2 y2 | Multiplies an affine point by a scalar on the selected curve. `k = 0` returns the point at infinity. Fails on scalars `>=` the group order, off-curve points, and the other validation cases listed for OP_ECADD. |
-| OP_ECPAIRING | 226 | 0xe2 | [g1_x g1_y g2_x_c1 g2_x_c0 g2_y_c1 g2_y_c0]... pair_count curve_id | bool | Checks whether the product of pairings is the identity in GT. Pushes canonical true (`0x01`) on success, canonical false (empty) on a valid non-identity product. `pair_count = 0` returns true. Pairing only works for `alt_bn128`; any other curve fails execution. Fails on non-minimal BigNums, negative or out-of-field coordinates, off-curve G1, off-curve G2, G2 outside the `alt_bn128` r-subgroup, negative `pair_count`, and `pair_count > 16`. |
+| OP_ECPAIRING | 226 | 0xe2 | [g1_x g1_y g2_x_c1 g2_x_c0 g2_y_c1 g2_y_c0]... pair_count curve_id | bool | Checks whether the product of 1–16 pairings is the identity in GT. Pushes canonical true (`0x01`) for the identity or canonical false (empty) for a valid non-identity product. Supports BN254 and BLS12-381. Rejects non-minimal BigNums, negative or out-of-field coordinates, off-curve points, and points outside the required subgroups. |
 | OP_ECMULSCALARVERIFY | 227 | 0xe3 | k P Q | Nothing/fail | Verifies that Q = k*P on secp256k1 where k is a 32-byte scalar, P is a 33-byte compressed public key, and Q is a compressed public key. Fails if P is not exactly 33 bytes, if k*P is the point at infinity, or if verification fails. |
 | OP_TWEAKVERIFY | 228 | 0xe4 | P k Q | Nothing/fail | Verifies that Q = P + k*G where P is a 32-byte X-only internal key, k is a 32-byte big-endian scalar, Q is a 33-byte compressed point, and G is the generator point. Fails if P + k*G is the point at infinity, or if verification fails. |
 
@@ -437,6 +452,9 @@ Arithmetic operands and results use the VM's minimally encoded BigNum format and
 | 0 | `secp256k1` | addition, scalar multiplication |
 | 1 | `secp256r1` (NIST P-256) | addition, scalar multiplication |
 | 2 | `alt_bn128` / BN254 | addition, scalar multiplication, pairing |
+| 3 | BLS12-381 | addition, scalar multiplication, pairing |
+
+BLS12-381 uses the same affine BigNum stack format. Coordinates may occupy up to 48 bytes and scalars up to 32 bytes. All-zero coordinates represent the point at infinity. Addition checks that both points are on the curve. Scalar multiplication checks G1 subgroup membership, and pairing checks both G1 and G2 subgroup membership.
 
 ### SHA256 Streaming Operations
 
