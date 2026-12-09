@@ -1,9 +1,11 @@
 package config
 
 import (
+	"bytes"
 	"encoding/hex"
 	"maps"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +31,7 @@ func TestLoadConfig(t *testing.T) {
 		name                     string
 		env                      map[string]string
 		deprecatedKeyHexes       []string
+		deprecatedPubKeyHexes    []string
 		wantDeprecatedValidUntil string
 	}
 
@@ -72,6 +75,15 @@ func TestLoadConfig(t *testing.T) {
 			deprecatedKeyHexes:       []string{testKeyHex(2)},
 			wantDeprecatedValidUntil: "2027-01-01T00:00:00Z",
 		},
+		{
+			name: "parses deprecated pubkeys in order",
+			env: envWith(map[string]string{
+				"EMULATOR_DEPRECATED_KEYS":    testKeyHex(2),
+				"EMULATOR_DEPRECATED_PUBKEYS": testPubKeyHex(4) + "," + testPubKeyHex(3),
+			}),
+			deprecatedKeyHexes:    []string{testKeyHex(2)},
+			deprecatedPubKeyHexes: []string{testPubKeyHex(4), testPubKeyHex(3)},
+		},
 	}
 
 	t.Run("valid", func(t *testing.T) {
@@ -87,6 +99,10 @@ func TestLoadConfig(t *testing.T) {
 				require.Len(t, cfg.DeprecatedKeys, len(tt.deprecatedKeyHexes))
 				for i, expected := range tt.deprecatedKeyHexes {
 					require.Equal(t, expected, hex.EncodeToString(cfg.DeprecatedKeys[i].Serialize()))
+				}
+				require.Len(t, cfg.DeprecatedPubKeys, len(tt.deprecatedPubKeyHexes))
+				for i, expected := range tt.deprecatedPubKeyHexes {
+					require.Equal(t, expected, hex.EncodeToString(cfg.DeprecatedPubKeys[i].SerializeCompressed()))
 				}
 				if tt.wantDeprecatedValidUntil == "" {
 					require.Nil(t, cfg.DeprecatedKeysValidUntil)
@@ -235,6 +251,27 @@ func TestLoadConfig(t *testing.T) {
 			wantErr: "invalid deprecated key",
 		},
 	}
+	for name, pubKeys := range map[string]string{
+		"x-only deprecated pubkey":       testPubKeyHex(4)[2:],
+		"uncompressed deprecated pubkey": hex.EncodeToString(testKey(4).PubKey().SerializeUncompressed()),
+		"deprecated pubkey off curve":    "02" + strings.Repeat("ff", 32),
+		"trailing comma in pubkeys":      testPubKeyHex(4) + ",",
+		"whitespace in pubkeys":          testPubKeyHex(4) + ", " + testPubKeyHex(5),
+	} {
+		invalidTests = append(invalidTests, invalidTest{
+			name: name, env: envWith(map[string]string{"EMULATOR_DEPRECATED_PUBKEYS": pubKeys}),
+			wantErr: "invalid deprecated pubkey",
+		})
+	}
+	for name, env := range map[string]map[string]string{
+		"current key negated in deprecated pubkeys": {"EMULATOR_DEPRECATED_PUBKEYS": negatedPubKeyHex(1)},
+		"deprecated key in deprecated pubkeys": {
+			"EMULATOR_DEPRECATED_KEYS": testKeyHex(2), "EMULATOR_DEPRECATED_PUBKEYS": testPubKeyHex(2),
+		},
+		"duplicate deprecated pubkeys": {"EMULATOR_DEPRECATED_PUBKEYS": testPubKeyHex(4) + "," + negatedPubKeyHex(4)},
+	} {
+		invalidTests = append(invalidTests, invalidTest{name: name, env: envWith(env), wantErr: "duplicate deprecated pubkey"})
+	}
 
 	t.Run("invalid", func(t *testing.T) {
 		for _, tt := range invalidTests {
@@ -262,6 +299,22 @@ func testKeyHex(fill byte) string {
 	for i := range key {
 		key[i] = fill
 	}
+	return hex.EncodeToString(key)
+}
+
+func testKey(fill byte) *btcec.PrivateKey {
+	key, _ := btcec.PrivKeyFromBytes(bytes.Repeat([]byte{fill}, 32))
+	return key
+}
+
+func testPubKeyHex(fill byte) string {
+	return hex.EncodeToString(testKey(fill).PubKey().SerializeCompressed())
+}
+
+// negatedPubKeyHex is the other key sharing testKey(fill)'s x-only key.
+func negatedPubKeyHex(fill byte) string {
+	key := testKey(fill).PubKey().SerializeCompressed()
+	key[0] ^= 1
 	return hex.EncodeToString(key)
 }
 

@@ -157,20 +157,9 @@ func NewArkadeScript(ptx *psbt.Packet, entry EmulatorEntry) (*ArkadeScript, erro
 		return nil, fmt.Errorf("failed to decode tapscript: %w", err)
 	}
 
-	var pubkeys []*btcec.PublicKey
-	switch c := closure.(type) {
-	case *scriptlib.MultisigClosure:
-		pubkeys = c.PubKeys
-	case *scriptlib.CSVMultisigClosure:
-		pubkeys = c.PubKeys
-	case *scriptlib.CLTVMultisigClosure:
-		pubkeys = c.PubKeys
-	case *scriptlib.ConditionMultisigClosure:
-		pubkeys = c.PubKeys
-	case *scriptlib.ConditionCSVMultisigClosure:
-		pubkeys = c.PubKeys
-	default:
-		return nil, fmt.Errorf("unsupported closure type: %T", closure)
+	pubkeys, err := closurePubKeys(closure)
+	if err != nil {
+		return nil, err
 	}
 
 	return &ArkadeScript{
@@ -182,6 +171,24 @@ func NewArkadeScript(ptx *psbt.Packet, entry EmulatorEntry) (*ArkadeScript, erro
 		),
 		closurePubkeys: pubkeys,
 	}, nil
+}
+
+// closurePubKeys returns the closure's signer keys, sharing its backing array.
+func closurePubKeys(closure scriptlib.Closure) ([]*btcec.PublicKey, error) {
+	switch c := closure.(type) {
+	case *scriptlib.MultisigClosure:
+		return c.PubKeys, nil
+	case *scriptlib.CSVMultisigClosure:
+		return c.PubKeys, nil
+	case *scriptlib.CLTVMultisigClosure:
+		return c.PubKeys, nil
+	case *scriptlib.ConditionMultisigClosure:
+		return c.PubKeys, nil
+	case *scriptlib.ConditionCSVMultisigClosure:
+		return c.PubKeys, nil
+	default:
+		return nil, fmt.Errorf("unsupported closure type: %T", closure)
+	}
 }
 
 // ReadArkadeScript reads an arkade script from an EmulatorEntry and validates

@@ -77,6 +77,18 @@ Renewing a VTXO through every Arkade batch settlement without the owner — perm
 
 `OP_TUNNEL` succeeds when the output at `output_index` preserves the fields of the current input selected by `flags` (`1` scriptPubKey, `2` value, `4` assets — combinable). The trailing `0` specifies no asset exceptions. See the [opcode table](#transaction-introspection-transaction) for the full stack signature.
 
+### Signer upgrade on spend
+
+A covenant whose successor must keep its own script, like the `OP_TUNNEL` one above, pins the emulator key it was created with. After a key rotation, the successor can still pay the current key: the client adds a signer upgrade to the successor's PSBT output map, and the emulator runs every Arkade Script on a projection of the transaction where that output pays the deprecated key instead.
+
+- **Field.** An output-map unknown with key `0xde` + `"signerupgrade"`. Only output maps carry it. A malformed, duplicated or misplaced field rejects the transaction, as does one on a checkpoint, forfeit or commitment transaction the emulator signs.
+- **Value (version 1).** `u8 version = 1`, then `from` (the deprecated key), `to` (the current key) and the taproot internal key, each 32-byte x-only. Then `varint n` leaves, each `varint len` + tapscript. Then `varint m` roles, each `varint leaf`, `varint key` and a 32-byte script hash. Roles are sorted by leaf then key, without duplicates. A role names the key at index `key` of the closure in leaf `leaf`, which must be `to` tweaked with the script hash.
+- **Projection.** The leaves, assembled as arkd assembles VTXO taproot trees under the internal key, must render the output script. Each role key is then replaced by `from` tweaked with the same script hash.
+- **Limits.** `from` must be a deprecated key and `to` the current key. Upgrades are capped at 64 KiB and 64 roles per transaction. A transaction issuing a fresh asset cannot use them, since the asset id derives from the txid.
+- **Scope.** Only the VM sees the projection: output introspection, `OP_TUNNEL`, `OP_TXID` and asset ids derive from it, and a signature an Arkade Script checks with `OP_CHECKSIG` must commit to the projection's `OP_SIGHASH` digest. Signatures on the transaction itself, its txid and what arkd receives remain the actual transaction.
+
+Reference vectors: [`pkg/arkade/testdata/signer_upgrade.json`](pkg/arkade/testdata/signer_upgrade.json).
+
 ### Arkade Script examples
 
 - [`test/htlc_test.go`](test/htlc_test.go) — **Non-interactive HTLC.** A 2-of-2 (`arkd` + emulator-tweaked) VTXO with a claim path gated by HASH160(preimage) and a refund path gated by absolute timelock. Neither the receiver nor the sender ever signs — an arkade covenant enforcing destination + amount replaces both their signatures.
@@ -265,6 +277,7 @@ The service can be configured using environment variables:
 | `EMULATOR_SECRET_KEY` | Private key for signing (hex encoded) | Required |
 | `EMULATOR_DEPRECATED_KEYS` | Comma-separated deprecated private keys (hex encoded) still accepted for signing. Empty means none. CSV is strict: leading commas, trailing commas, empty entries, whitespace, duplicates, and the current key are rejected. | Empty |
 | `EMULATOR_DEPRECATED_KEYS_VALID_UNTIL` | RFC3339 timestamp after which `EMULATOR_DEPRECATED_KEYS` stop being accepted for both fresh signing and finalization. Empty means deprecated keys remain valid indefinitely. | Empty |
+| `EMULATOR_DEPRECATED_PUBKEYS` | Comma-separated compressed public keys (33-byte hex) of retired signers whose private key is no longer configured. [Signer upgrades](#signer-upgrade-on-spend) accept them as `from`, like every `EMULATOR_DEPRECATED_KEYS` key, which stays accepted past `EMULATOR_DEPRECATED_KEYS_VALID_UNTIL`. Never used for signing. CSV is strict, and a key sharing its x-only key with the current key, a deprecated key or another listed key is rejected. | Empty |
 | `EMULATOR_PORT` | Server port (gRPC + HTTP REST gateway) | 7073 |
 | `EMULATOR_LOG_LEVEL` | Log level (0-6) | 4 (Debug) |
 | `EMULATOR_ARKD_URL` | URL of the `arkd` instance used for attempted finalization in [`SubmitTx`](#submittx) | Required |
