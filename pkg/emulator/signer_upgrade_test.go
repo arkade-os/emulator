@@ -6,6 +6,7 @@ import (
 
 	arklib "github.com/arkade-os/arkd/pkg/ark-lib"
 	"github.com/arkade-os/arkd/pkg/ark-lib/extension"
+	arkintent "github.com/arkade-os/arkd/pkg/ark-lib/intent"
 	arkscript "github.com/arkade-os/arkd/pkg/ark-lib/script"
 	"github.com/arkade-os/arkd/pkg/ark-lib/txutils"
 	"github.com/arkade-os/emulator/pkg/arkade"
@@ -81,31 +82,54 @@ func (v recursiveVtxo) upgrade(t *testing.T, from, to *btcec.PublicKey) arkade.S
 	}
 }
 
-// renewal spends v locked to spent into output 0 paying v locked to renewed.
-func (v recursiveVtxo) renewal(t *testing.T, spent, renewed *btcec.PublicKey) *psbt.Packet {
+func (v recursiveVtxo) funding(t *testing.T, signer *btcec.PublicKey) (*wire.MsgTx, *psbt.TaprootTapLeafScript) {
 	t.Helper()
-	spentScript, leaf := v.pkScript(t, spent)
-	renewedScript, _ := v.pkScript(t, renewed)
+	pkScript, leaf := v.pkScript(t, signer)
+	tx := wire.NewMsgTx(2)
+	tx.AddTxIn(wire.NewTxIn(&wire.OutPoint{Hash: chainhash.Hash{0xaa}}, nil, nil))
+	tx.AddTxOut(wire.NewTxOut(10_000, pkScript))
+	return tx, leaf
+}
 
-	prevTx := wire.NewMsgTx(2)
-	prevTx.AddTxIn(wire.NewTxIn(&wire.OutPoint{Hash: chainhash.Hash{0xaa}}, nil, nil))
-	prevTx.AddTxOut(wire.NewTxOut(10_000, spentScript))
-
-	packet, err := arkade.NewPacket(arkade.EmulatorEntry{Vin: 0, Script: v.program})
+// renewalOutputs pay v locked to renewed, under the covenant of input vin.
+func (v recursiveVtxo) renewalOutputs(t *testing.T, renewed *btcec.PublicKey, vin uint16) []*wire.TxOut {
+	t.Helper()
+	pkScript, _ := v.pkScript(t, renewed)
+	packet, err := arkade.NewPacket(arkade.EmulatorEntry{Vin: vin, Script: v.program})
 	require.NoError(t, err)
 	opReturn, err := extension.Extension{packet}.TxOut()
 	require.NoError(t, err)
+	return []*wire.TxOut{wire.NewTxOut(10_000, pkScript), opReturn}
+}
 
+// renewal spends v locked to spent into output 0 paying v locked to renewed.
+func (v recursiveVtxo) renewal(t *testing.T, spent, renewed *btcec.PublicKey) *psbt.Packet {
+	t.Helper()
+	prevTx, leaf := v.funding(t, spent)
 	tx := wire.NewMsgTx(2)
 	tx.AddTxIn(wire.NewTxIn(&wire.OutPoint{Hash: prevTx.TxHash()}, nil, nil))
-	tx.AddTxOut(wire.NewTxOut(10_000, renewedScript))
-	tx.AddTxOut(opReturn)
+	tx.TxOut = v.renewalOutputs(t, renewed, 0)
 	ptx, err := psbt.NewFromUnsignedTx(tx)
 	require.NoError(t, err)
 	ptx.Inputs[0].WitnessUtxo = prevTx.TxOut[0]
 	ptx.Inputs[0].TaprootLeafScript = []*psbt.TaprootTapLeafScript{leaf}
 	require.NoError(t, txutils.SetArkPsbtField(ptx, 0, arkade.PrevoutTxField, *prevTx))
 	return ptx
+}
+
+// renewalIntent registers v locked to spent for a batch output paying v locked to renewed.
+func (v recursiveVtxo) renewalIntent(t *testing.T, spent, renewed *btcec.PublicKey) Proof {
+	t.Helper()
+	prevTx, leaf := v.funding(t, spent)
+	proof, err := arkintent.New("", []arkintent.Input{{
+		OutPoint: &wire.OutPoint{Hash: prevTx.TxHash()}, WitnessUtxo: prevTx.TxOut[0],
+	}}, v.renewalOutputs(t, renewed, 1))
+	require.NoError(t, err)
+	for i := range proof.Inputs {
+		proof.Inputs[i].TaprootLeafScript = []*psbt.TaprootTapLeafScript{leaf}
+	}
+	require.NoError(t, txutils.SetArkPsbtField(&proof.Packet, 1, arkade.PrevArkTxField, *prevTx))
+	return Proof{Proof: *proof}
 }
 
 func TestEmulateOnchainTxSignerUpgrade(t *testing.T) {
@@ -161,6 +185,25 @@ func TestEmulateOnchainTxSignerUpgrade(t *testing.T) {
 				test.spent, arkade.ArkadeScriptHash(vtxo.program),
 			)}), xonlyHex(requests[0].ClosurePubKeys))
 		})
+	}
+}
+
+func TestEmulateBatchRegistrationSignerUpgrade(t *testing.T) {
+	t.Parallel()
+	k0, k1 := upgradeTestKey(1).PubKey(), upgradeTestKey(2).PubKey()
+	svc := New(arkade.DefaultComputeLimits(), WithSignerStatus(arkade.SignerStatus{Active: k1, Deprecated: []*btcec.PublicKey{k0}}))
+	vtxo := newRecursiveVtxo(t)
+	registration := vtxo.renewalIntent(t, k0, k1)
+
+	_, err := svc.EmulateBatchRegistration(t.Context(), registration, OffchainData{})
+	require.ErrorContains(t, err, "does not preserve source script")
+
+	require.NoError(t, arkade.SetSignerUpgrade(&registration.Proof.Packet, 0, vtxo.upgrade(t, k0, k1)))
+	requests, err := svc.EmulateBatchRegistration(t.Context(), registration, OffchainData{})
+	require.NoError(t, err)
+	require.Len(t, requests, 2)
+	for _, request := range requests {
+		require.Same(t, registration.Proof.UnsignedTx, request.Packet.UnsignedTx)
 	}
 }
 

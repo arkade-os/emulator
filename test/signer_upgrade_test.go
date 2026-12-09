@@ -109,7 +109,7 @@ func TestSignerUpgrade(t *testing.T) {
 	leaf, err := currentVtxo.Closures[0].Script()
 	require.NoError(t, err)
 	var role arkade.SignerRole
-	role.Key = 2
+	role.Key = 2 // createVtxoScriptWithArkadeScript orders the keys bob, alice, emulator
 	copy(role.ScriptHash[:], scriptHash)
 	require.NoError(t, arkade.SetSignerUpgrade(upgradedPtx, 0, arkade.SignerUpgrade{
 		From: deprecatedPubKey, To: currentPubKey, InternalKey: script.UnspendableKey(),

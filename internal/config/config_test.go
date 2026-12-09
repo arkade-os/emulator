@@ -263,6 +263,14 @@ func TestLoadConfig(t *testing.T) {
 			wantErr: "invalid deprecated pubkey",
 		})
 	}
+	currentScalar, _ := new(big.Int).SetString(testKeyHex(1), 16)
+	invalidTests = append(invalidTests, invalidTest{
+		name: "current key negated in deprecated keys",
+		env: envWith(map[string]string{
+			"EMULATOR_DEPRECATED_KEYS": scalarHex(new(big.Int).Sub(curveOrder, currentScalar)),
+		}),
+		wantErr: "duplicate deprecated key",
+	})
 	for name, env := range map[string]map[string]string{
 		"current key negated in deprecated pubkeys": {"EMULATOR_DEPRECATED_PUBKEYS": negatedPubKeyHex(1)},
 		"deprecated key in deprecated pubkeys": {

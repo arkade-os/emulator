@@ -265,7 +265,19 @@ func substituteSigner(leaf []byte, roles []SignerRole, signer, replacement *btce
 		}
 		keys[role.Key] = ComputeArkadeScriptPublicKey(replacement, role.ScriptHash[:])
 	}
-	return closure.Script()
+	script, err := closure.Script()
+	if err != nil {
+		return nil, err
+	}
+	// the writes reach the script only while keys aliases the closure: check the bytes
+	rendered, err := scriptlib.DecodeClosure(script)
+	if err != nil {
+		return nil, err
+	}
+	if renderedKeys, err := closurePubKeys(rendered); err != nil || !slices.EqualFunc(renderedKeys, keys, sameXOnly) {
+		return nil, fmt.Errorf("leaf does not render the substituted keys")
+	}
+	return script, nil
 }
 
 func taprootScript(internalKey *btcec.PublicKey, leaves []txscript.TapLeaf) ([]byte, error) {
@@ -281,7 +293,7 @@ func (u *SignerUpgrade) agreesWith(output psbt.POutput) error {
 		return fmt.Errorf("taproot internal key field does not match the signer upgrade")
 	}
 	if output.TaprootTapTree == nil {
-		return nil
+		return nil // project still checks u renders the output script
 	}
 	tree, err := txutils.DecodeTapTree(output.TaprootTapTree)
 	if err != nil {

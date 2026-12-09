@@ -57,8 +57,9 @@ func LoadConfig() (*Config, error) {
 	}
 
 	var deprecatedKeys []*btcec.PrivateKey
+	// keyed by x-only public key: d and n-d sign for the same one
 	seenKeys := map[string]struct{}{
-		hex.EncodeToString(currentKey.Serialize()): {},
+		string(schnorr.SerializePubKey(currentKey.PubKey())): {},
 	}
 	deprecatedKeyHex := viper.GetString(DeprecatedKeys)
 	if deprecatedKeyHex != "" {
@@ -67,7 +68,7 @@ func LoadConfig() (*Config, error) {
 			if err != nil {
 				return nil, err
 			}
-			keyID := hex.EncodeToString(deprecatedKey.Serialize())
+			keyID := string(schnorr.SerializePubKey(deprecatedKey.PubKey()))
 			if _, ok := seenKeys[keyID]; ok {
 				return nil, fmt.Errorf("duplicate deprecated key")
 			}
