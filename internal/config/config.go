@@ -11,6 +11,7 @@ import (
 	"github.com/arkade-os/emulator/internal/application"
 	"github.com/arkade-os/emulator/pkg/arkade"
 	"github.com/btcsuite/btcd/btcec/v2"
+	"github.com/btcsuite/btcd/btcec/v2/schnorr"
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 )
@@ -19,6 +20,7 @@ const (
 	SecretKey                = "SECRET_KEY"
 	DeprecatedKeys           = "DEPRECATED_KEYS"
 	DeprecatedKeysValidUntil = "DEPRECATED_KEYS_VALID_UNTIL"
+	DeprecatedPubKeys        = "DEPRECATED_PUBKEYS"
 	Port                     = "PORT"
 	LogLevel                 = "LOG_LEVEL"
 	ArkdURL                  = "ARKD_URL"
@@ -35,6 +37,7 @@ type Config struct {
 	CurrentKey               *btcec.PrivateKey
 	DeprecatedKeys           []*btcec.PrivateKey
 	DeprecatedKeysValidUntil *time.Time
+	DeprecatedPubKeys        []*btcec.PublicKey
 	Port                     uint32
 	ArkdURL                  string
 	ArkdIndexerURL           string
@@ -54,8 +57,9 @@ func LoadConfig() (*Config, error) {
 	}
 
 	var deprecatedKeys []*btcec.PrivateKey
+	// keyed by x-only public key: d and n-d sign for the same one
 	seenKeys := map[string]struct{}{
-		hex.EncodeToString(currentKey.Serialize()): {},
+		string(schnorr.SerializePubKey(currentKey.PubKey())): {},
 	}
 	deprecatedKeyHex := viper.GetString(DeprecatedKeys)
 	if deprecatedKeyHex != "" {
@@ -64,13 +68,19 @@ func LoadConfig() (*Config, error) {
 			if err != nil {
 				return nil, err
 			}
-			keyID := hex.EncodeToString(deprecatedKey.Serialize())
+			keyID := string(schnorr.SerializePubKey(deprecatedKey.PubKey()))
 			if _, ok := seenKeys[keyID]; ok {
 				return nil, fmt.Errorf("duplicate deprecated key")
 			}
 			seenKeys[keyID] = struct{}{}
 			deprecatedKeys = append(deprecatedKeys, deprecatedKey)
 		}
+	}
+	deprecatedPubKeys, err := parseDeprecatedPubKeys(
+		viper.GetString(DeprecatedPubKeys), append([]*btcec.PrivateKey{currentKey}, deprecatedKeys...),
+	)
+	if err != nil {
+		return nil, err
 	}
 
 	logLevel := viper.GetInt(LogLevel)
@@ -94,6 +104,7 @@ func LoadConfig() (*Config, error) {
 		CurrentKey:               currentKey,
 		DeprecatedKeys:           deprecatedKeys,
 		DeprecatedKeysValidUntil: deprecatedKeysValidUntil,
+		DeprecatedPubKeys:        deprecatedPubKeys,
 		Port:                     viper.GetUint32(Port),
 		ArkdURL:                  viper.GetString(ArkdURL),
 		ArkdIndexerURL:           viper.GetString(ArkdIndexerURL),
@@ -178,9 +189,39 @@ func parsePrivateKey(keyHex, name string) (*btcec.PrivateKey, error) {
 	return key, nil
 }
 
+// parseDeprecatedPubKeys parses comma-separated compressed public keys, none
+// sharing an x-only key with configured, as signer upgrades compare x-only keys.
+func parseDeprecatedPubKeys(raw string, configured []*btcec.PrivateKey) ([]*btcec.PublicKey, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	seen := make(map[string]struct{})
+	for _, key := range configured {
+		seen[string(schnorr.SerializePubKey(key.PubKey()))] = struct{}{}
+	}
+	var keys []*btcec.PublicKey
+	for keyHex := range strings.SplitSeq(raw, ",") {
+		keyBytes, err := hex.DecodeString(keyHex)
+		if err != nil || len(keyBytes) != btcec.PubKeyBytesLenCompressed {
+			return nil, fmt.Errorf("invalid deprecated pubkey %q, want 33-byte compressed hex", keyHex)
+		}
+		key, err := btcec.ParsePubKey(keyBytes)
+		if err != nil {
+			return nil, fmt.Errorf("invalid deprecated pubkey %q: %w", keyHex, err)
+		}
+		id := string(schnorr.SerializePubKey(key))
+		if _, ok := seen[id]; ok {
+			return nil, fmt.Errorf("duplicate deprecated pubkey %s", keyHex)
+		}
+		seen[id] = struct{}{}
+		keys = append(keys, key)
+	}
+	return keys, nil
+}
+
 func (c *Config) AppService(ctx context.Context, version string) (application.Service, error) {
 	return application.New(
-		ctx, version, c.CurrentKey, c.DeprecatedKeys, c.DeprecatedKeysValidUntil,
+		ctx, version, c.CurrentKey, c.DeprecatedKeys, c.DeprecatedKeysValidUntil, c.DeprecatedPubKeys,
 		c.ArkdURL, c.ArkdIndexerURL, c.ComputeLimits,
 	)
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -69,7 +70,7 @@ type service struct {
 func New(
 	ctx context.Context, version string,
 	secretKey *btcec.PrivateKey, deprecatedKeys []*btcec.PrivateKey, deprecatedKeysValidUntil *time.Time,
-	arkdURL, arkdIndexerURL string, computeLimits arkade.ComputeLimits,
+	deprecatedPubKeys []*btcec.PublicKey, arkdURL, arkdIndexerURL string, computeLimits arkade.ComputeLimits,
 ) (Service, error) {
 	if secretKey == nil {
 		return nil, fmt.Errorf("current signer key is required")
@@ -147,13 +148,16 @@ func New(
 		return nil, fmt.Errorf("failed to build arkd forfeit script: %w", err)
 	}
 
-	lib := emulator.New(computeLimits)
-	handedOff = true
-
 	signerPubKeys := []*btcec.PublicKey{secretKey.PubKey()}
 	for _, k := range deprecatedKeys {
 		signerPubKeys = append(signerPubKeys, k.PubKey())
 	}
+	// deprecated keys stay upgradable past deprecatedKeysValidUntil: covenants keep naming them
+	lib := emulator.New(computeLimits, emulator.WithSignerStatus(arkade.SignerStatus{
+		Active: secretKey.PubKey(), Deprecated: slices.Concat(signerPubKeys[1:], deprecatedPubKeys),
+	}))
+	handedOff = true
+
 	return &service{
 		emulator:                 lib,
 		signer:                   signer{secretKey},

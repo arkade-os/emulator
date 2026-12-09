@@ -4,10 +4,12 @@ package emulator
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/arkade-os/emulator/pkg/arkade"
+	"github.com/btcsuite/btcd/psbt/v2"
 	"github.com/btcsuite/btcd/wire/v2"
 	log "github.com/sirupsen/logrus"
 )
@@ -21,10 +23,23 @@ type Service interface {
 
 type service struct {
 	computeLimits arkade.ComputeLimits
+	signerStatus  *arkade.SignerStatus
 }
 
-func New(computeLimits arkade.ComputeLimits) Service {
-	return &service{computeLimits}
+type Option func(*service)
+
+// WithSignerStatus accepts signer upgrades checked against status. Without it,
+// transactions requesting one are rejected.
+func WithSignerStatus(status arkade.SignerStatus) Option {
+	return func(s *service) { s.signerStatus = &status }
+}
+
+func New(computeLimits arkade.ComputeLimits, opts ...Option) Service {
+	s := &service{computeLimits: computeLimits}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // EmulateOffchainTx runs every emulator packet script on the ark tx and returns, per entry, the ark input and checkpoint input to sign.
@@ -35,6 +50,15 @@ func (s *service) EmulateOffchainTx(
 	txid, scripts, err := txScripts(arkPtx, offchainTxError)
 	if err != nil {
 		return nil, err
+	}
+	for i, checkpoint := range tx.Checkpoints {
+		if arkade.HasSignerUpgradeField(checkpoint) {
+			return nil, offchainTxError(txid, fmt.Errorf("checkpoint %d: %w", i, errUnevaluatedSignerUpgrade))
+		}
+	}
+	evaluated, err := s.evaluatedTx(arkPtx)
+	if err != nil {
+		return nil, offchainTxError(txid, err)
 	}
 	if len(scripts) == 0 {
 		return nil, nil
@@ -78,7 +102,7 @@ func (s *service) EmulateOffchainTx(
 		logger := log.WithFields(log.Fields{"ark_txid": arkPtx.UnsignedTx.TxID(), "input_index": inputIndex})
 		logger.Debugf("executing arkade script: %x", script.Script())
 		if err := script.Execute(
-			arkPtx.UnsignedTx,
+			evaluated,
 			prevOutFetcher,
 			inputIndex,
 			append(opts, arkade.WithExpiry(expiry))...,
@@ -107,6 +131,10 @@ func (s *service) EmulateOnchainTx(ctx context.Context, tx OnchainTx) ([]SignReq
 	if err != nil {
 		return nil, err
 	}
+	evaluated, err := s.evaluatedTx(ptx)
+	if err != nil {
+		return nil, onchainTxError(txid, err)
+	}
 	if len(scripts) == 0 {
 		return nil, nil
 	}
@@ -124,7 +152,7 @@ func (s *service) EmulateOnchainTx(ctx context.Context, tx OnchainTx) ([]SignReq
 		logger := log.WithFields(log.Fields{"txid": ptx.UnsignedTx.TxID(), "input_index": inputIndex})
 		logger.Debugf("executing arkade script: %x", script.Script())
 		if err := script.Execute(
-			ptx.UnsignedTx,
+			evaluated,
 			prevOutFetcher,
 			inputIndex,
 			opts...,
@@ -150,6 +178,10 @@ func (s *service) EmulateBatchRegistration(
 	txid, scripts, err := txScripts(ptx, batchRegistrationError)
 	if err != nil {
 		return nil, err
+	}
+	evaluated, err := s.evaluatedTx(ptx)
+	if err != nil {
+		return nil, batchRegistrationError(txid, err)
 	}
 	if len(scripts) == 0 {
 		return nil, nil
@@ -178,7 +210,7 @@ func (s *service) EmulateBatchRegistration(
 		}
 
 		if err := script.Execute(
-			ptx.UnsignedTx,
+			evaluated,
 			prevOutFetcher,
 			inputIndex,
 			append(opts, arkade.WithIntentMessage(registration.Message), arkade.WithExpiry(expiry))...,
@@ -223,9 +255,13 @@ func (s *service) EmulateBatchFinalization(
 ) ([]SignRequest, error) {
 	approved := make(map[wire.OutPoint]approvedInput)
 	for i := range finalization.Proofs {
-		inputs, err := approvedInputs(&finalization.Proofs[i].Proof.Packet)
+		proof := &finalization.Proofs[i].Proof.Packet
+		inputs, err := approvedInputs(proof)
+		if err == nil && len(inputs) > 0 {
+			// the signer status may have changed since the proof was evaluated
+			_, err = arkade.ProjectSignerUpgrades(proof, s.signerStatus)
+		}
 		if err != nil {
-			proof := &finalization.Proofs[i].Proof.Packet
 			return nil, batchFinalizationError("proof", proof.UnsignedTx.TxID(), fmt.Errorf("proof %d: %w", i, err))
 		}
 		for outpoint, input := range inputs {
@@ -252,6 +288,9 @@ func (s *service) EmulateBatchFinalization(
 			if !ok {
 				continue
 			}
+			if arkade.HasSignerUpgradeField(ptx) {
+				return nil, batchFinalizationError(role, ptx.UnsignedTx.TxID(), errUnevaluatedSignerUpgrade)
+			}
 			if err := a.validateInput(ptx, inputIndex, outpoint); err != nil {
 				return nil, batchFinalizationError(role, ptx.UnsignedTx.TxID(), err)
 			}
@@ -267,6 +306,20 @@ func (s *service) EmulateBatchFinalization(
 		}
 	}
 	return requests, nil
+}
+
+// errUnevaluatedSignerUpgrade rejects signer upgrades on transactions whose
+// outputs no covenant observes, which would otherwise be silently ignored.
+var errUnevaluatedSignerUpgrade = errors.New("signer upgrades apply only to transactions whose covenants are evaluated")
+
+// evaluatedTx returns the transaction the covenants of ptx execute on, see
+// arkade.ProjectSignerUpgrades. Signatures and errors keep the actual txid.
+func (s *service) evaluatedTx(ptx *psbt.Packet) (*wire.MsgTx, error) {
+	tx, err := arkade.ProjectSignerUpgrades(ptx, s.signerStatus)
+	if err == nil && tx != ptx.UnsignedTx {
+		log.WithField("txid", ptx.UnsignedTx.TxID()).Debugf("covenants evaluate signer upgraded tx %s", tx.TxID())
+	}
+	return tx, err
 }
 
 func (s *service) executeOptions() []arkade.ExecuteOption {
