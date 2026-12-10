@@ -954,6 +954,18 @@ func createVtxoScriptWithArkadeExitClosure(
 func addEmulatorPacket(t *testing.T, ptx *psbt.Packet, entries []arkade.EmulatorEntry) {
 	packet, err := arkade.NewPacket(entries...)
 	require.NoError(t, err)
+	addPacket(t, ptx, packet)
+}
+
+// addCompressedEmulatorPacket is addEmulatorPacket with the scripts sent
+// DEFLATE-compressed under arkade.CompressedPacketType.
+func addCompressedEmulatorPacket(t *testing.T, ptx *psbt.Packet, entries []arkade.EmulatorEntry) {
+	packet, err := arkade.NewPacket(entries...)
+	require.NoError(t, err)
+	addPacket(t, ptx, arkade.CompressedEmulatorPacket(packet))
+}
+
+func addPacket(t *testing.T, ptx *psbt.Packet, packet extension.Packet) {
 
 	// Look for an existing OP_RETURN with ARK extension (e.g. asset packet).
 	for i, out := range ptx.UnsignedTx.TxOut {
