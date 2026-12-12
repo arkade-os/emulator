@@ -8,6 +8,8 @@ on:
       - 'cmd/vm-wasm/**'
       - 'js/vm/**'
       - 'pkg/arkade/**'
+      - 'go.mod'
+      - 'go.sum'
       - '.github/workflows/vm.yaml'
   pull_request:
     branches:
@@ -16,6 +18,8 @@ on:
       - 'cmd/vm-wasm/**'
       - 'js/vm/**'
       - 'pkg/arkade/**'
+      - 'go.mod'
+      - 'go.sum'
       - '.github/workflows/vm.yaml'
 
 jobs:
