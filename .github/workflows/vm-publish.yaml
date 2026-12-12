@@ -41,6 +41,6 @@ jobs:
 
       - name: Publish
         working-directory: js/vm
-        run: npm publish --provenance --access public
+        run: npm publish --ignore-scripts --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
