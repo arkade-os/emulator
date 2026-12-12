@@ -1,0 +1,41 @@
+{
+    "name": "@arkade-os/vm",
+    "version": "0.1.0",
+    "description": "The Arkade script VM compiled to WebAssembly.",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "default": "./dist/index.js"
+        }
+    },
+    "types": "./dist/index.d.ts",
+    "main": "./dist/index.js",
+    "files": ["dist", "README.md"],
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/arkade-os/emulator.git",
+        "directory": "js/vm"
+    },
+    "bugs": {
+        "url": "https://github.com/arkade-os/emulator/issues"
+    },
+    "homepage": "https://github.com/arkade-os/emulator/tree/master/js/vm#readme",
+    "engines": {
+        "node": ">=22"
+    },
+    "scripts": {
+        "build": "node build.mjs",
+        "test": "node --test test.mjs",
+        "prepack": "npm run build"
+    },
+    "devDependencies": {
+        "@types/node": "^22.0.0",
+        "typescript": "^5.9.0"
+    },
+    "publishConfig": {
+        "access": "public"
+    }
+}
