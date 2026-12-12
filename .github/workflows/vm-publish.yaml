@@ -1,0 +1,46 @@
+name: vm-publish
+
+on:
+  push:
+    tags:
+      - 'js/vm/v*'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Check the tag matches the package version
+        working-directory: js/vm
+        run: test "js/vm/v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+
+      - name: Go tests
+        run: go test ./cmd/vm-wasm
+
+      - name: Build
+        working-directory: js/vm
+        run: npm ci && npm run build
+
+      - name: Node tests
+        working-directory: js/vm
+        run: npm test
+
+      - name: Publish
+        working-directory: js/vm
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

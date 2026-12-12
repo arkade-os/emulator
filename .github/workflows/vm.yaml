@@ -1,0 +1,45 @@
+name: vm
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'cmd/vm-wasm/**'
+      - 'js/vm/**'
+      - 'pkg/arkade/**'
+      - '.github/workflows/vm.yaml'
+  pull_request:
+    branches:
+      - '**'
+    paths:
+      - 'cmd/vm-wasm/**'
+      - 'js/vm/**'
+      - 'pkg/arkade/**'
+      - '.github/workflows/vm.yaml'
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Go tests
+        run: go test ./cmd/vm-wasm
+
+      - name: Build
+        working-directory: js/vm
+        run: npm ci && npm run build
+
+      - name: Node tests
+        working-directory: js/vm
+        run: npm test
