@@ -91,8 +91,13 @@ async function init(): Promise<Api> {
     // wasm_exec.js rejects a large environment.
     go.env = {};
     const instance = await instantiate(go.importObject);
-    // The Go program registers its ops and then blocks, so run() is not awaited.
-    void go.run(instance);
+    // The Go program registers its ops and then blocks, so run() is not awaited. If it exits,
+    // the next call loads a fresh instance.
+    const running = go.run(instance);
+    const reset = () => {
+        api = undefined;
+    };
+    running.then(reset, reset);
     const registered = (globalThis as unknown as { arkadeVm?: Api }).arkadeVm;
     if (!registered) throw new Error("vm wasm did not register");
     return registered;
