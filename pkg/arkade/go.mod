@@ -1,10 +1,10 @@
 module github.com/arkade-os/emulator/pkg/arkade
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/AdaLogics/go-fuzz-headers v0.0.0-20240806141605-e8a1dd7889d6
-	github.com/arkade-os/arkd/pkg/ark-lib v0.8.1-0.20261105114752-97386cb3d95c
+	github.com/arkade-os/arkd/pkg/ark-lib v0.8.1-0.20261214111104-1a52d061f0de
 	github.com/btcsuite/btcd/btcec/v2 v2.5.0
 	github.com/btcsuite/btcd/btcutil/v2 v2.0.1
 	github.com/btcsuite/btcd/chainhash/v2 v2.0.0
@@ -19,7 +19,7 @@ require (
 )
 
 require (
-	github.com/arkade-os/arkd/pkg/errors v0.0.0-20261105114752-97386cb3d95c // indirect
+	github.com/arkade-os/arkd/pkg/errors v0.0.0-20261214111104-1a52d061f0de // indirect
 	github.com/bits-and-blooms/bitset v1.20.0 // indirect
 	github.com/btcsuite/btcd v0.26.2 // indirect
 	github.com/btcsuite/btcd/address/v2 v2.0.0 // indirect

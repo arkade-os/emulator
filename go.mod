@@ -1,6 +1,6 @@
 module github.com/arkade-os/emulator
 
-go 1.27.3
+go 1.27.4
 
 replace github.com/arkade-os/emulator/pkg/arkade => ./pkg/arkade
 
@@ -11,11 +11,11 @@ replace github.com/arkade-os/emulator/pkg/emulator => ./pkg/emulator
 replace github.com/arkade-os/emulator/api-spec => ./api-spec
 
 require (
-	github.com/arkade-os/arkd/pkg/ark-lib v0.8.1-0.20261105114752-97386cb3d95c
-	github.com/arkade-os/arkd/pkg/client-lib v0.0.0-20261105114752-97386cb3d95c
-	github.com/arkade-os/arkd/pkg/client-wallet v0.0.0-20261105114752-97386cb3d95c
-	github.com/arkade-os/arkd/pkg/errors v0.0.0-20261105114752-97386cb3d95c
-	github.com/arkade-os/arkd/pkg/macaroons v0.7.1-0.20261105114752-97386cb3d95c
+	github.com/arkade-os/arkd/pkg/ark-lib v0.8.1-0.20261214111104-1a52d061f0de
+	github.com/arkade-os/arkd/pkg/client-lib v0.0.0-20261214111104-1a52d061f0de
+	github.com/arkade-os/arkd/pkg/client-wallet v0.0.0-20261214111104-1a52d061f0de
+	github.com/arkade-os/arkd/pkg/errors v0.0.0-20261214111104-1a52d061f0de
+	github.com/arkade-os/arkd/pkg/macaroons v0.7.1-0.20261214111104-1a52d061f0de
 	github.com/arkade-os/emulator/api-spec v0.1.0
 	github.com/arkade-os/emulator/pkg/arkade v0.2.2
 	github.com/arkade-os/emulator/pkg/client v0.1.0
@@ -46,8 +46,8 @@ require (
 	cel.dev/expr v0.25.2 // indirect
 	github.com/aead/siphash v1.0.1 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.0 // indirect
-	github.com/arkade-os/arkd/api-spec v0.0.0-20261105114752-97386cb3d95c // indirect
-	github.com/arkade-os/arkd/pkg/kvdb v0.7.1-0.20261105114752-97386cb3d95c // indirect
+	github.com/arkade-os/arkd/api-spec v0.0.0-20261214111104-1a52d061f0de // indirect
+	github.com/arkade-os/arkd/pkg/kvdb v0.7.1-0.20261214111104-1a52d061f0de // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bits-and-blooms/bitset v1.20.0 // indirect
 	github.com/btcsuite/btcd/v2transport v1.1.0 // indirect
@@ -147,16 +147,16 @@ require (
 	go.uber.org/zap v1.27.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.2 // indirect
 	go.yaml.in/yaml/v3 v3.0.4 // indirect
-	golang.org/x/crypto v0.58.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20250811191247-51f88131bc50 // indirect
-	golang.org/x/mod v0.41.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/term v0.47.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/mod v0.42.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/term v0.48.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
-	golang.org/x/tools v0.51.0 // indirect
+	golang.org/x/tools v0.52.0 // indirect
 	google.golang.org/genproto v0.0.0-20241118233622-e639e219e697 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260526163538-3dc84a4a5aaa // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa // indirect

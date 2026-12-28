@@ -59,7 +59,7 @@ services:
 
   arkd-wallet:
     restart: unless-stopped
-    image: ghcr.io/arkade-os/arkd-wallet:v0.9.25
+    image: ghcr.io/arkade-os/arkd-wallet:v0.9.29
     container_name: arkd-wallet
     depends_on:
       - nbxplorer
@@ -75,7 +75,7 @@ services:
         target: /app/data
   arkd-signer:
     restart: unless-stopped
-    image: ghcr.io/arkade-os/arkd-signer:v0.9.25
+    image: ghcr.io/arkade-os/arkd-signer:v0.9.29
     container_name: arkd-signer
     expose:
       - "6061"
@@ -93,7 +93,7 @@ services:
       timeout: 2s
       retries: 30
   arkd:
-    image: ghcr.io/arkade-os/arkd:v0.9.25
+    image: ghcr.io/arkade-os/arkd:v0.9.29
     container_name: arkd
     restart: unless-stopped
     depends_on:
