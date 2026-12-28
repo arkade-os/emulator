@@ -1,9 +1,9 @@
 github.com/AdaLogics/go-fuzz-headers v0.0.0-20240806141605-e8a1dd7889d6 h1:He8afgbRMd7mFxO99hRNu+6tazq8nFF9lIwo9JFroBk=
 github.com/AdaLogics/go-fuzz-headers v0.0.0-20240806141605-e8a1dd7889d6/go.mod h1:8o94RPi1/7XTJvwPpRSzSUedZrtlirdB3r9Z20bi2f8=
-github.com/arkade-os/arkd/pkg/ark-lib v0.8.1-0.20261105114752-97386cb3d95c h1:a4WZq6QHYZNdX4RQ0XbPNXz4Z31XCFyy9tLzB5yNVBg=
-github.com/arkade-os/arkd/pkg/ark-lib v0.8.1-0.20261105114752-97386cb3d95c/go.mod h1:n6ZFdfF0VqFrBCWuc9/3czFRNRSc+7HA6Ar0OcWuATo=
-github.com/arkade-os/arkd/pkg/errors v0.0.0-20261105114752-97386cb3d95c h1:GNrnES3l7b/c4c+q1KU+o4MiDQJLu5EIfM7UIojC6fw=
-github.com/arkade-os/arkd/pkg/errors v0.0.0-20261105114752-97386cb3d95c/go.mod h1:MdSG6glVLNnY7pFcDSOm97VDhvvZGu5enva+y9m6Tas=
+github.com/arkade-os/arkd/pkg/ark-lib v0.8.1-0.20261214111104-1a52d061f0de h1:TupzbsBC4dLyKQoiD4i6jX9WhA6HUxWI29PmWYYLiXg=
+github.com/arkade-os/arkd/pkg/ark-lib v0.8.1-0.20261214111104-1a52d061f0de/go.mod h1:xSm7HZ5ASTDuDFpkpZEDnWGeUrwDHvqS2ZNsYlZ8SuU=
+github.com/arkade-os/arkd/pkg/errors v0.0.0-20261214111104-1a52d061f0de h1:/8dB49tcFRda2dZzhyYhvZPWyKEgBrlRleIo1kO7Maw=
+github.com/arkade-os/arkd/pkg/errors v0.0.0-20261214111104-1a52d061f0de/go.mod h1:bWRP85Jd3l5eyehEdAgeUFCqwlygAgnG+iFyIMP4uDo=
 github.com/bits-and-blooms/bitset v1.20.0 h1:2F+rfL86jE2d/bmw7OhqUg2Sj/1rURkBn3MdfoPyRVU=
 github.com/bits-and-blooms/bitset v1.20.0/go.mod h1:7hO7Gc7Pp1vODcmWvKMRA9BNmbv6a/7QIWpPxHddWR8=
 github.com/btcsuite/btcd v0.26.2 h1:hPXzICjUZOsW2JwBLg9nHwGabc/D7pJDlna2vTB/SWI=
