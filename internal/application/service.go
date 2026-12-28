@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,7 +69,7 @@ type service struct {
 func New(
 	ctx context.Context, version string,
 	secretKey *btcec.PrivateKey, deprecatedKeys []*btcec.PrivateKey, deprecatedKeysValidUntil *time.Time,
-	deprecatedPubKeys []*btcec.PublicKey, arkdURL, arkdIndexerURL string, computeLimits arkade.ComputeLimits,
+	arkdURL, arkdIndexerURL string, computeLimits arkade.ComputeLimits,
 ) (Service, error) {
 	if secretKey == nil {
 		return nil, fmt.Errorf("current signer key is required")
@@ -148,16 +147,13 @@ func New(
 		return nil, fmt.Errorf("failed to build arkd forfeit script: %w", err)
 	}
 
+	lib := emulator.New(computeLimits)
+	handedOff = true
+
 	signerPubKeys := []*btcec.PublicKey{secretKey.PubKey()}
 	for _, k := range deprecatedKeys {
 		signerPubKeys = append(signerPubKeys, k.PubKey())
 	}
-	// deprecated keys stay upgradable past deprecatedKeysValidUntil: covenants keep naming them
-	lib := emulator.New(computeLimits, emulator.WithSignerStatus(arkade.SignerStatus{
-		Active: secretKey.PubKey(), Deprecated: slices.Concat(signerPubKeys[1:], deprecatedPubKeys),
-	}))
-	handedOff = true
-
 	return &service{
 		emulator:                 lib,
 		signer:                   signer{secretKey},
@@ -203,9 +199,12 @@ func (s *service) SubmitTx(ctx context.Context, tx emulator.OffchainTx) (*emulat
 		return nil, err
 	}
 
-	requests, err := s.emulator.EmulateOffchainTx(ctx, tx, data)
+	requests, migration, err := s.emulator.EmulateOffchainTx(ctx, tx, data)
 	if err != nil {
 		return nil, err
+	}
+	if migration != nil {
+		return nil, invalidRequest("arkade script failed and signer migration is not supported")
 	}
 	if err := validateCheckpointOutputs(tx.Checkpoints, requests, s.arkdCheckpointTapscript); err != nil {
 		return nil, err
@@ -355,9 +354,12 @@ func (s *service) SubmitIntent(ctx context.Context, intent emulator.Proof) (*psb
 
 // SubmitOnchainTx executes and signs arkade script for a plain Bitcoin PSBT
 func (s *service) SubmitOnchainTx(ctx context.Context, tx emulator.OnchainTx) (*psbt.Packet, error) {
-	requests, err := s.emulator.EmulateOnchainTx(ctx, tx)
+	requests, migration, err := s.emulator.EmulateOnchainTx(ctx, tx)
 	if err != nil {
 		return nil, err
+	}
+	if migration != nil {
+		return nil, invalidRequest("arkade script failed and signer migration is not supported")
 	}
 	if _, err := s.signRequests(requests); err != nil {
 		return nil, err
