@@ -5,8 +5,6 @@
 [![quality](https://github.com/arkade-os/emulator/actions/workflows/quality.yaml/badge.svg)](https://github.com/arkade-os/emulator/actions/workflows/quality.yaml)
 [![Trivy Security Scan](https://github.com/arkade-os/emulator/actions/workflows/trivy.yaml/badge.svg)](https://github.com/arkade-os/emulator/actions/workflows/trivy.yaml)
 
-> **Alpha — available on testnet.** The Emulator is production-ready for experimentation and integration testing; protocol details may still change before mainnet.
-
 The Emulator is the signing service that powers the **Arkade VM** — the programmable layer that extends Bitcoin into a full financial application platform.
 
 Bitcoin already has a virtual machine: **Bitcoin Script** operating over **UTXOs**. What it lacks is the ability to introspect transactions, enforce output constraints, reason about assets, or read off-chain attested facts. The Emulator fills that gap by running **Arkade Script** — an extended covenant language — before co-signing every spend. The result is a second VM layer that shares Bitcoin's security model and UTXO graph but adds:
