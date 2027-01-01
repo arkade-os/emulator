@@ -13,9 +13,11 @@ import (
 )
 
 type Service interface {
-	EmulateOffchainTx(context.Context, OffchainTx, OffchainData) ([]SignRequest, error)
+	EmulateOffchainTx(
+		context.Context, OffchainTx, OffchainData,
+	) ([]SignRequest, *MigrationRequest, error)
 	EmulateBatchRegistration(context.Context, Proof, OffchainData) ([]SignRequest, error)
-	EmulateOnchainTx(context.Context, OnchainTx) ([]SignRequest, error)
+	EmulateOnchainTx(context.Context, OnchainTx) ([]SignRequest, *MigrationRequest, error)
 	EmulateBatchFinalization(context.Context, BatchFinalization) ([]SignRequest, error)
 }
 
@@ -28,26 +30,27 @@ func New(computeLimits arkade.ComputeLimits) Service {
 }
 
 // EmulateOffchainTx runs every emulator packet script on the ark tx and returns, per entry, the ark input and checkpoint input to sign.
+// When a script fails on a tx shaped as a migration, it returns a MigrationRequest and no error.
 func (s *service) EmulateOffchainTx(
 	ctx context.Context, tx OffchainTx, data OffchainData,
-) ([]SignRequest, error) {
+) ([]SignRequest, *MigrationRequest, error) {
 	arkPtx := tx.ArkTx
 	txid, scripts, err := txScripts(arkPtx, offchainTxError)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(scripts) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	indexedCheckpoints, err := indexCheckpoints(arkPtx, tx.Checkpoints)
 	if err != nil {
-		return nil, offchainTxError(txid, err)
+		return nil, nil, offchainTxError(txid, err)
 	}
 
 	prevOutFetcher, err := prevOutFetcherForArkTx(arkPtx, tx.Checkpoints)
 	if err != nil {
-		return nil, offchainTxError(txid, fmt.Errorf("failed to create prevout fetcher: %w", err))
+		return nil, nil, offchainTxError(txid, fmt.Errorf("failed to create prevout fetcher: %w", err))
 	}
 
 	opts := s.executeOptions()
@@ -61,18 +64,18 @@ func (s *service) EmulateOffchainTx(
 		if err := validateCheckpoint(
 			arkPtx, inputIndex, checkpointPtx, prevOutFetcher.fetchVtxoPrevOut(arkOutpoint), script.TapLeaf(),
 		); err != nil {
-			return nil, offchainTxError(txid, fmt.Errorf("invalid checkpoint for ark input %d checkpoint_txid=%s: %w", inputIndex, inputTxid, err))
+			return nil, nil, offchainTxError(txid, fmt.Errorf("invalid checkpoint for ark input %d checkpoint_txid=%s: %w", inputIndex, inputTxid, err))
 		}
 		prevArkTx := prevOutFetcher.FetchPrevOutArkTx(arkOutpoint)
 		if prevArkTx == nil {
-			return nil, offchainTxError(txid, fmt.Errorf("prevout ark tx not found for input %d", inputIndex))
+			return nil, nil, offchainTxError(txid, fmt.Errorf("prevout ark tx not found for input %d", inputIndex))
 		}
 		vtxoOutpoint := wire.OutPoint{
 			Hash: prevArkTx.TxHash(), Index: prevOutFetcher.prevOutIdxs[arkOutpoint],
 		}
 		expiry, err := expiryForScript(script.Script(), vtxoOutpoint, data.VtxoExpiries)
 		if err != nil {
-			return nil, offchainTxError(txid, fmt.Errorf("input %d: expiry: %w", inputIndex, err))
+			return nil, nil, offchainTxError(txid, fmt.Errorf("input %d: expiry: %w", inputIndex, err))
 		}
 
 		logger := log.WithFields(log.Fields{"ark_txid": arkPtx.UnsignedTx.TxID(), "input_index": inputIndex})
@@ -83,37 +86,45 @@ func (s *service) EmulateOffchainTx(
 			inputIndex,
 			append(opts, arkade.WithExpiry(expiry))...,
 		); err != nil {
-			return nil, offchainTxError(txid, fmt.Errorf("input %d: %w", inputIndex, err))
+			migration := newOffchainMigrationRequest(arkPtx, indexedCheckpoints, prevOutFetcher, scripts)
+			if migration == nil {
+				return nil, nil, offchainTxError(txid, fmt.Errorf("input %d: %w", inputIndex, err))
+			}
+			logger.Debugf("execution of %x failed on a tx shaped as a migration: %s", script.Script(), err)
+			return nil, migration, nil
 		}
 		logger.Debugf("execution of %x succeeded", script.Script())
 
 		arkReq, err := newSignRequest(arkPtx, inputIndex, script)
 		if err != nil {
-			return nil, offchainTxError(txid, fmt.Errorf("cannot request signature for input %d: %w", inputIndex, err))
+			return nil, nil, offchainTxError(txid, fmt.Errorf("cannot request signature for input %d: %w", inputIndex, err))
 		}
 		cpReq, err := newSignRequest(checkpointPtx, 0, script)
 		if err != nil {
-			return nil, offchainTxError(txid, fmt.Errorf("cannot request signature for checkpoint input 0 (checkpoint_txid=%s, ark input %d): %w", inputTxid, inputIndex, err))
+			return nil, nil, offchainTxError(txid, fmt.Errorf("cannot request signature for checkpoint input 0 (checkpoint_txid=%s, ark input %d): %w", inputTxid, inputIndex, err))
 		}
 		requests = append(requests, *arkReq, *cpReq)
 	}
-	return requests, nil
+	return requests, nil, nil
 }
 
 // EmulateOnchainTx runs every emulator packet script on a plain Bitcoin PSBT and returns one request per entry.
-func (s *service) EmulateOnchainTx(ctx context.Context, tx OnchainTx) ([]SignRequest, error) {
+// When a script fails on a tx shaped as a migration, it returns a MigrationRequest and no error.
+func (s *service) EmulateOnchainTx(
+	ctx context.Context, tx OnchainTx,
+) ([]SignRequest, *MigrationRequest, error) {
 	ptx := tx.Tx
 	txid, scripts, err := txScripts(ptx, onchainTxError)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(scripts) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	prevOutFetcher, err := prevOutFetcherForOnchainTx(ptx)
 	if err != nil {
-		return nil, onchainTxError(txid, fmt.Errorf("failed to create prevout fetcher: %w", err))
+		return nil, nil, onchainTxError(txid, fmt.Errorf("failed to create prevout fetcher: %w", err))
 	}
 
 	opts := s.executeOptions()
@@ -129,17 +140,22 @@ func (s *service) EmulateOnchainTx(ctx context.Context, tx OnchainTx) ([]SignReq
 			inputIndex,
 			opts...,
 		); err != nil {
-			return nil, onchainTxError(txid, fmt.Errorf("input %d: %w", inputIndex, err))
+			migration := newOnchainMigrationRequest(ptx, scripts)
+			if migration == nil {
+				return nil, nil, onchainTxError(txid, fmt.Errorf("input %d: %w", inputIndex, err))
+			}
+			logger.Debugf("execution of %x failed on a tx shaped as a migration: %s", script.Script(), err)
+			return nil, migration, nil
 		}
 		logger.Debugf("execution of %x succeeded", script.Script())
 
 		req, err := newSignRequest(ptx, inputIndex, script)
 		if err != nil {
-			return nil, onchainTxError(txid, fmt.Errorf("cannot request signature for input %d: %w", inputIndex, err))
+			return nil, nil, onchainTxError(txid, fmt.Errorf("cannot request signature for input %d: %w", inputIndex, err))
 		}
 		requests = append(requests, *req)
 	}
-	return requests, nil
+	return requests, nil, nil
 }
 
 // EmulateBatchRegistration runs every emulator packet script on an unsigned proof, before its registration.

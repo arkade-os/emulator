@@ -54,7 +54,7 @@ func TestEmulateOffchainTx(t *testing.T) {
 		for _, c := range fix.Valid {
 			t.Run(c.Name, func(t *testing.T) {
 				tx := offchainTx(t, c)
-				requests, err := testService.EmulateOffchainTx(t.Context(), tx, offchainData(t, c))
+				requests, _, err := testService.EmulateOffchainTx(t.Context(), tx, offchainData(t, c))
 				require.NoError(t, err)
 				assertRequests(t, c.Requests, requests)
 
@@ -69,7 +69,7 @@ func TestEmulateOffchainTx(t *testing.T) {
 		for _, c := range fix.Invalid {
 			t.Run(c.Name, func(t *testing.T) {
 				tx := offchainTx(t, c)
-				requests, err := testService.EmulateOffchainTx(t.Context(), tx, offchainData(t, c))
+				requests, _, err := testService.EmulateOffchainTx(t.Context(), tx, offchainData(t, c))
 				require.ErrorContains(t, err, c.ErrorContains)
 				require.Nil(t, requests)
 				var emulationErr *Error
@@ -127,7 +127,7 @@ func TestEmulateOnchainTx(t *testing.T) {
 	t.Run("valid", func(t *testing.T) {
 		for _, c := range fix.Valid {
 			t.Run(c.Name, func(t *testing.T) {
-				requests, err := testService.EmulateOnchainTx(t.Context(), OnchainTx{Tx: decodePSBT(t, c.Tx)})
+				requests, _, err := testService.EmulateOnchainTx(t.Context(), OnchainTx{Tx: decodePSBT(t, c.Tx)})
 				require.NoError(t, err)
 				assertRequests(t, c.Requests, requests)
 			})
@@ -138,7 +138,7 @@ func TestEmulateOnchainTx(t *testing.T) {
 		for _, c := range fix.Invalid {
 			t.Run(c.Name, func(t *testing.T) {
 				tx := decodePSBT(t, c.Tx)
-				requests, err := testService.EmulateOnchainTx(t.Context(), OnchainTx{Tx: tx})
+				requests, _, err := testService.EmulateOnchainTx(t.Context(), OnchainTx{Tx: tx})
 				require.ErrorContains(t, err, c.ErrorContains)
 				require.Nil(t, requests)
 				var emulationErr *Error

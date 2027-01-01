@@ -199,9 +199,12 @@ func (s *service) SubmitTx(ctx context.Context, tx emulator.OffchainTx) (*emulat
 		return nil, err
 	}
 
-	requests, err := s.emulator.EmulateOffchainTx(ctx, tx, data)
+	requests, migration, err := s.emulator.EmulateOffchainTx(ctx, tx, data)
 	if err != nil {
 		return nil, err
+	}
+	if migration != nil {
+		return nil, invalidRequest("arkade script failed and signer migration is not supported")
 	}
 	if err := validateCheckpointOutputs(tx.Checkpoints, requests, s.arkdCheckpointTapscript); err != nil {
 		return nil, err
@@ -351,9 +354,12 @@ func (s *service) SubmitIntent(ctx context.Context, intent emulator.Proof) (*psb
 
 // SubmitOnchainTx executes and signs arkade script for a plain Bitcoin PSBT
 func (s *service) SubmitOnchainTx(ctx context.Context, tx emulator.OnchainTx) (*psbt.Packet, error) {
-	requests, err := s.emulator.EmulateOnchainTx(ctx, tx)
+	requests, migration, err := s.emulator.EmulateOnchainTx(ctx, tx)
 	if err != nil {
 		return nil, err
+	}
+	if migration != nil {
+		return nil, invalidRequest("arkade script failed and signer migration is not supported")
 	}
 	if _, err := s.signRequests(requests); err != nil {
 		return nil, err

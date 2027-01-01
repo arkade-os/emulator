@@ -1137,7 +1137,7 @@ func TestSignTxDeprecatedKey(t *testing.T) {
 
 // signTx emulates and signs tx in place like SubmitTx does, without submitting it.
 func signTx(t *testing.T, svc *service, tx emulator.OffchainTx) (*emulator.OffchainTx, error) {
-	requests, err := svc.emulator.EmulateOffchainTx(t.Context(), tx, emulator.OffchainData{})
+	requests, _, err := svc.emulator.EmulateOffchainTx(t.Context(), tx, emulator.OffchainData{})
 	require.NoError(t, err)
 	if _, err := svc.signRequests(requests); err != nil {
 		return nil, err
