@@ -2,6 +2,7 @@ package arkade
 
 import (
 	"bytes"
+	"compress/flate"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -16,6 +17,10 @@ import (
 const (
 	// PacketType is the extension type for the Emulator Packet.
 	PacketType = 0x01
+	// CompressedPacketType is the extension type for an Emulator Packet whose
+	// entry scripts are each a raw DEFLATE stream (RFC 1951). The layout is otherwise
+	// identical to PacketType.
+	CompressedPacketType = 0x06
 	// MaxEntryCount is the maximum number of entries allowed in one packet.
 	MaxEntryCount = 1_000
 	// MaxScriptLength is the maximum script size per entry.
@@ -150,6 +155,10 @@ func serializeEmulatorPacketMasked(p EmulatorPacket) ([]byte, error) {
 
 // DeserializeEmulatorPacket deserializes an EmulatorPacket from bytes.
 func DeserializeEmulatorPacket(data []byte) (EmulatorPacket, error) {
+	return deserializeEmulatorPacket(data, false)
+}
+
+func deserializeEmulatorPacket(data []byte, compressed bool) (EmulatorPacket, error) {
 	r := bytes.NewReader(data)
 
 	entryCount, err := wire.ReadVarInt(r, 0)
@@ -162,6 +171,7 @@ func DeserializeEmulatorPacket(data []byte) (EmulatorPacket, error) {
 
 	entries := make([]EmulatorEntry, 0, entryCount)
 	var totalSize uint64
+	var inflater scriptInflater
 	for i := range entryCount {
 		var entry EmulatorEntry
 
@@ -189,6 +199,19 @@ func DeserializeEmulatorPacket(data []byte) (EmulatorPacket, error) {
 		entry.Script = make([]byte, scriptLen)
 		if _, err := io.ReadFull(r, entry.Script); err != nil {
 			return nil, fmt.Errorf("failed to read script for entry %d: %w", i, err)
+		}
+		if compressed {
+			entry.Script, err = inflater.inflate(entry.Script)
+			if err != nil {
+				return nil, fmt.Errorf("failed to decompress script for entry %d: %w", i, err)
+			}
+			// Budget the decompressed size, or MaxEntryCount tiny streams
+			// could each expand to MaxScriptLength.
+			totalSize += uint64(len(entry.Script))
+			if totalSize > MaxTotalEntrySize+scriptLen {
+				return nil, fmt.Errorf("max emulator total entry size exceeded, max=%d got=%d", MaxTotalEntrySize, totalSize-scriptLen)
+			}
+			totalSize -= scriptLen
 		}
 
 		// Read witness (raw bytes, then decode to TxWitness)
@@ -228,9 +251,106 @@ func DeserializeEmulatorPacket(data []byte) (EmulatorPacket, error) {
 	return NewPacket(entries...)
 }
 
+// CompressedEmulatorPacket is an EmulatorPacket carried under
+// CompressedPacketType. Signatures and script hashes are unaffected by the
+// choice of encoding.
+type CompressedEmulatorPacket EmulatorPacket
+
+func (p CompressedEmulatorPacket) Type() uint8 {
+	return CompressedPacketType
+}
+
+func (p CompressedEmulatorPacket) Serialize() ([]byte, error) {
+	var buf bytes.Buffer
+	w, err := flate.NewWriter(&buf, flate.BestCompression)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create deflate writer: %w", err)
+	}
+	out := make(EmulatorPacket, len(p))
+	for i, entry := range p {
+		if len(entry.Script) > MaxScriptLength {
+			return nil, fmt.Errorf("max emulator script length exceeded, max=%d got=%d", MaxScriptLength, len(entry.Script))
+		}
+		buf.Reset()
+		w.Reset(&buf)
+		if _, err := w.Write(entry.Script); err != nil {
+			return nil, fmt.Errorf("failed to compress script for entry %d: %w", i, err)
+		}
+		if err := w.Close(); err != nil {
+			return nil, fmt.Errorf("failed to compress script for entry %d: %w", i, err)
+		}
+		// An incompressible script near the cap can grow past it.
+		if buf.Len() > MaxScriptLength {
+			return nil, fmt.Errorf("compressed script of entry %d exceeds max length %d", i, MaxScriptLength)
+		}
+		entry.Script = bytes.Clone(buf.Bytes())
+		out[i] = entry
+	}
+	return out.Serialize()
+}
+
+// scriptInflater reuses one DEFLATE reader across the entries of a packet:
+// a fresh reader per entry costs ~40KB, which MaxEntryCount tiny entries
+// would turn into tens of megabytes of garbage per parse.
+type scriptInflater struct {
+	src bytes.Reader
+	fr  io.ReadCloser
+}
+
+func (d *scriptInflater) inflate(data []byte) ([]byte, error) {
+	d.src.Reset(data)
+	if d.fr == nil {
+		d.fr = flate.NewReader(&d.src)
+	} else if err := d.fr.(flate.Resetter).Reset(&d.src, nil); err != nil {
+		return nil, err
+	}
+	script, err := io.ReadAll(io.LimitReader(d.fr, MaxScriptLength+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(script) > MaxScriptLength {
+		return nil, fmt.Errorf("max emulator script length exceeded, max=%d", MaxScriptLength)
+	}
+	// flate reads a bytes.Reader byte by byte, so whatever is left once the
+	// stream ends is trailing data.
+	if d.src.Len() != 0 {
+		return nil, fmt.Errorf("unexpected %d trailing bytes after deflate stream", d.src.Len())
+	}
+	return script, nil
+}
+
+// findEmulatorPacket returns the emulator packet carried by ext under either
+// packet type, and its index in ext. It returns (nil, -1, nil) if ext carries
+// no emulator packet.
+func findEmulatorPacket(ext extension.Extension) (EmulatorPacket, int, error) {
+	idx := -1
+	for i, pkt := range ext {
+		if t := pkt.Type(); t != PacketType && t != CompressedPacketType {
+			continue
+		}
+		if idx != -1 {
+			return nil, -1, fmt.Errorf("extension carries both a plain and a compressed emulator packet")
+		}
+		idx = i
+	}
+	if idx == -1 {
+		return nil, -1, nil
+	}
+	unknown, ok := ext[idx].(extension.UnknownPacket)
+	if !ok {
+		return nil, -1, nil
+	}
+	packet, err := deserializeEmulatorPacket(unknown.Data, unknown.PacketType == CompressedPacketType)
+	if err != nil {
+		return nil, -1, err
+	}
+	return packet, idx, nil
+}
+
 // FindEmulatorPacket scans a transaction's outputs for an OP_RETURN
-// containing an ARK TLV stream with an Emulator Packet (Type 0x01).
-// Returns the parsed packet, or nil if no packet is found.
+// containing an ARK TLV stream with an Emulator Packet (Type 0x01, or its
+// compressed-script form 0x06). Returns the parsed packet, or nil if no packet is
+// found.
 func FindEmulatorPacket(tx *wire.MsgTx) (EmulatorPacket, error) {
 	ext, err := extension.NewExtensionFromTx(tx)
 	if err != nil {
@@ -239,30 +359,19 @@ func FindEmulatorPacket(tx *wire.MsgTx) (EmulatorPacket, error) {
 		}
 		return nil, fmt.Errorf("failed to parse extension: %w", err)
 	}
-	for _, pkt := range ext {
-		if pkt.Type() != PacketType {
-			continue
-		}
-		unknownPacket, ok := pkt.(extension.UnknownPacket)
-		if !ok {
-			continue
-		}
-
-		packet, err := DeserializeEmulatorPacket(unknownPacket.Data)
-		if err != nil {
-			return nil, err
-		}
-		// Entries index this transaction's inputs. Reject out-of-range vins
-		// here, before any per-entry work is done downstream.
-		for i, entry := range packet {
-			if int(entry.Vin) >= len(tx.TxIn) {
-				return nil, fmt.Errorf(
-					"input index out of range: vin %d out of range at entry %d, tx has %d inputs",
-					entry.Vin, i, len(tx.TxIn),
-				)
-			}
-		}
-		return packet, nil
+	packet, _, err := findEmulatorPacket(ext)
+	if err != nil {
+		return nil, err
 	}
-	return nil, nil
+	// Entries index this transaction's inputs. Reject out-of-range vins
+	// here, before any per-entry work is done downstream.
+	for i, entry := range packet {
+		if int(entry.Vin) >= len(tx.TxIn) {
+			return nil, fmt.Errorf(
+				"input index out of range: vin %d out of range at entry %d, tx has %d inputs",
+				entry.Vin, i, len(tx.TxIn),
+			)
+		}
+	}
+	return packet, nil
 }
